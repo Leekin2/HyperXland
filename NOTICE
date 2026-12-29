@@ -1,0 +1,66 @@
+xHyperIsland
+============
+
+Copyright (C) 2026 Leekin2 and contributors.
+xHyperIsland as a whole is licensed under the GNU Affero General Public License, version 3 only
+(LICENSE, LICENSES/AGPL-3.0.txt). It comes with no warranty.
+Parts taken from other projects stay under their own licenses, listed below. GPL-3.0 parts are
+combined with this AGPL-3.0 work as section 13 of both licenses allows.
+
+xHyperIsland is based on HyperIsland by 1812z
+https://github.com/1812z/HyperIsland
+Initial import: commit 3e2136aacc (5 December 2026, MIT License).
+Additional upstream updates merged up to commit c702111527 (12 December 2026, GPL-3.0).
+Copyright (c) 2026 1812z.
+Modified by Leekin2 since 27 December 2026: renamed, message logic rebuilt for global apps, reply from
+the island, one-time codes, crash guards and more. CHANGELOG.md lists the changes.
+xHyperIsland is a separate project. It is not made or endorsed by the author of HyperIsland.
+Copyright notices and license texts:
+  LICENSES/HyperIsland-MIT.txt
+  LICENSES/GPL-3.0.txt
+
+Parts that came with the imported code
+--------------------------------------
+HyperTweak, Copyright TakeKazeX and contributors, GPL-3.0
+  https://github.com/TakeKazeX/HyperTweak (commit a5eaeef65bf85b6be8956503be787b240edd44d6)
+  Three-island implementation adapted from app/src/main/kotlin/com/takekazex/hypertweak/hook/rules/systemui/island
+  xposed/hook/SystemUI/behavior/threeisland/**
+  Modified by HyperIsland on 5 December 2026 and by xHyperIsland since 27 December 2026.
+HyperSpectrum, Copyright 2026 wxxsfxyzm, Apache-2.0
+  https://github.com/wxxsfxyzm/HyperSpectrum (28e902b)
+  Audio capture, DSP and artwork color algorithms: xposed/hook/SystemUI/extensions/spectrum/*.java
+  Modified by xHyperIsland on 28 December 2026: AudioSessionSelector, LiveSpectrum, PlaybackSource,
+  SelectableSpectrum, SpectrumCapture and SpectrumMotion.
+Miuix examples, Copyright 2026 compose-miuix-ui contributors, Apache-2.0
+  https://github.com/compose-miuix-ui/miuix
+  compose/component/liquid/*
+
+Parts from the author's own XApps
+---------------------------------
+XNotify (part of XApps), Copyright 2026 Leekin2, published there under AGPL-3.0
+  https://github.com/Leekin2/XApps
+  Used here by its author under the license of xHyperIsland.
+  xposed/hook/SystemUI/notification/replybox/* (Xiaomi reply box, action buttons, sent reply)
+  Live charging power in ChargeIslandHook.kt and ChargePowerPolicy.kt, parts of the music island
+
+Additional referenced projects (copyleft / license notices)
+-----------------------------------------------------------
+MIUISmoothIsland, GPL-3.0, https://github.com/Leaf-tk/MIUISmoothIsland
+  SmoothIslandHook.kt (79 of 284 lines match)
+HyperLyric, GPL-3.0, https://github.com/limczhh/HyperLyric
+  IslandTextAlignHook.kt (cited in the file)
+SukiSU-Ultra, GPL-3.0, https://github.com/SukiSU-Ultra/SukiSU-Ultra (now SukiSU-Nova)
+  LiquidGlassNavigationBar.kt (cited in the file, which itself says Apache-2.0)
+HyperCeiler, AGPL-3.0, https://github.com/ReChronoRain/HyperCeiler
+  XMSF focus authentication hook (same idea, no line in common; compared 28 December 2026)
+HyperLight, no license stated, https://github.com/KiminonawaResa/HyperLight
+  No code taken (compared 28 December 2026). Our client only talks to its published soft glass API.
+
+Libraries
+---------
+Miuix, HyperIsland-ToolKit, libxposed, AndroidX and Jetpack Compose: Apache-2.0
+Android-Iconics with the Community Material typeface, Copyright Mike Penz and contributors, Apache-2.0
+  https://github.com/mikepenz/Android-Iconics
+DexKit, Copyright LuckyPray, unmodified: Apache-2.0, its native core (libdexkit.so) LGPL-3.0
+  https://github.com/LuckyPray/DexKit
+  LICENSES/LGPL-3.0.txt

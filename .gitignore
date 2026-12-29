@@ -1,0 +1,14 @@
+/build/
+/araclar/deneme-mesajci/build/
+/araclar/deneme-mesajci/app/build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.apk
+*.log
+__pycache__/
