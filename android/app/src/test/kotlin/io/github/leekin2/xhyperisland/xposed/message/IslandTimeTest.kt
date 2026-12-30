@@ -2,6 +2,8 @@ package io.github.leekin2.xhyperisland.xposed.message
 
 import io.github.leekin2.xhyperisland.xposed.message.IslandTime.Job
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IslandTimeTest {
@@ -128,7 +130,7 @@ class IslandTimeTest {
         )
         assertEquals(IslandTime.Stay(timeoutSecs = 33, textStaySecs = null), one)
         assertEquals(IslandTime.Stay(timeoutSecs = 61, textStaySecs = null), two)
-        assertEquals(IslandTime.Stay(timeoutSecs = 5, textStaySecs = null), nonOverride)
+        assertEquals(one, nonOverride)
     }
 
     @Test
@@ -288,7 +290,8 @@ class IslandTimeTest {
         assertEquals(IslandTime.Stay(timeoutSecs = 61, textStaySecs = null), stayTwoShort)
         assertEquals(IslandTime.Stay(timeoutSecs = 125, textStaySecs = null), stayTwoLong)
 
-        // Manual channel timeout and fixed non-override modes remain unchanged even for long text.
+        // Manual channel timeout with marquee auto-hide off stays fixed even for long text;
+        // "1" and legacy "1_override" behave identically and never shorten below configured duration.
         val manual = IslandTime.stay(
             channel = "8",
             normal = 5,
@@ -299,7 +302,7 @@ class IslandTimeTest {
             marqueeHookReady = true,
             marqueeText = "a".repeat(900),
         )
-        val fixedOne = IslandTime.stay(
+        val mergedOne = IslandTime.stay(
             channel = "default",
             normal = 5,
             job = Job.NONE,
@@ -309,7 +312,396 @@ class IslandTimeTest {
             marqueeHookReady = true,
             marqueeText = "a".repeat(900),
         )
+        val legacyOneOverride = IslandTime.stay(
+            channel = "default",
+            normal = 5,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "1_override",
+            hasText = true,
+            marqueeHookReady = true,
+            marqueeText = "a".repeat(900),
+        )
         assertEquals(IslandTime.Stay(timeoutSecs = 8, textStaySecs = null), manual)
-        assertEquals(IslandTime.Stay(timeoutSecs = 5, textStaySecs = null), fixedOne)
+        assertEquals(legacyOneOverride, mergedOne)
+        assertEquals(65, mergedOne.timeoutSecs)
+    }
+
+    @Test
+    fun keepUntilReadGives3600sForPlainMessagesAndRespectsManualTimeoutAndExclusions() {
+        val kept = IslandTime.stay(
+            channel = "default",
+            normal = 5,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "1_override",
+            hasText = true,
+            marqueeHookReady = true,
+            keepUntilRead = true,
+        )
+        assertEquals(
+            IslandTime.Stay(
+                timeoutSecs = IslandTime.ACTIVITY_SECS,
+                textStaySecs = null,
+                keepUntilRead = true,
+                expandedTimeSecs = 5,
+            ),
+            kept,
+        )
+
+        // Manual per-channel timeout always takes precedence over keep-until-read.
+        val manual = IslandTime.stay(
+            channel = "12",
+            normal = 5,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "off",
+            hasText = true,
+            marqueeHookReady = true,
+            keepUntilRead = true,
+        )
+        assertEquals(IslandTime.Stay(timeoutSecs = 12, textStaySecs = null, keepUntilRead = false), manual)
+
+        // Counters and running jobs are unaffected by keep-until-read.
+        val counter = IslandTime.stay(
+            channel = "default",
+            normal = 5,
+            job = Job.NONE,
+            isCounter = true,
+            keepUntilRead = true,
+        )
+        assertEquals(IslandTime.Stay(timeoutSecs = 5, textStaySecs = null, keepUntilRead = false), counter)
+
+        val progress = IslandTime.stay(
+            channel = "default",
+            normal = 5,
+            job = Job.PROGRESS,
+            keepUntilRead = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = IslandTime.PROGRESS_SECS, textStaySecs = null, keepUntilRead = false),
+            progress,
+        )
+    }
+
+    @Test
+    fun autoExpandAlignsExpandedTimeAndIslandTimeoutForShortAndLongDurations() {
+        val longAuto = IslandTime.stay(
+            channel = "default",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "off",
+            hasText = true,
+            marqueeHookReady = true,
+            autoExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 15, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = 15),
+            longAuto,
+        )
+
+        val shortAuto = IslandTime.stay(
+            channel = "default",
+            normal = 3,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "1_override",
+            hasText = true,
+            marqueeHookReady = true,
+            autoExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 3, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = 3),
+            shortAuto,
+        )
+
+        val channelWins = IslandTime.stay(
+            channel = "12",
+            appTimeout = "10",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeHookReady = true,
+            autoExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 12, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = 12),
+            channelWins,
+        )
+
+        val appWins = IslandTime.stay(
+            channel = "default",
+            appTimeout = "10",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeHookReady = true,
+            autoExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 10, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = 10),
+            appWins,
+        )
+    }
+
+    @Test
+    fun appTimeoutAppliesToNewChannelsWhileChannelOverrideAndJobsStayIntact() {
+        assertEquals(10, IslandTime.seconds(channel = "default", appTimeout = "10", normal = 15, job = Job.NONE))
+        assertEquals(8, IslandTime.seconds(channel = "8", appTimeout = "10", normal = 15, job = Job.NONE))
+
+        // App-level explicit seconds also take precedence over keep-until-read.
+        val appBeatsKeep = IslandTime.stay(
+            channel = "default",
+            appTimeout = "10",
+            normal = 15,
+            job = Job.NONE,
+            keepUntilRead = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 10, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = null),
+            appBeatsKeep,
+        )
+
+        // Update-only float sets expandedTime without dropping first-post marquee reading.
+        val updateFloatOnly = IslandTime.stay(
+            channel = "default",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "off",
+            hasText = true,
+            marqueeHookReady = true,
+            autoExpand = false,
+            updateExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 33, textStaySecs = 15, keepUntilRead = false, expandedTimeSecs = 15),
+            updateFloatOnly,
+        )
+
+        // Running jobs never get long expandedTime values.
+        val runningAuto = IslandTime.stay(
+            channel = "default",
+            normal = 15,
+            job = Job.PROGRESS,
+            autoExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = IslandTime.PROGRESS_SECS, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = null),
+            runningAuto,
+        )
+    }
+
+    @Test
+    fun fifteenSecondsWithOneOverrideAndShortTextStaysAtLeastFifteenSecondsBothPaths() {
+        // Path 1: auto-expanded card (firstFloat=on) -> card & island both finish at 15s.
+        val expanded = IslandTime.stay(
+            channel = "default",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "1_override",
+            hasText = true,
+            marqueeHookReady = true,
+            marqueeText = "Merhaba",
+            autoExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 15, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = 15),
+            expanded,
+        )
+
+        // Path 2: non-expanded island (firstFloat=off) -> cap >= 15s (MarqueeHook enforces minStaySecs=15s).
+        val compact = IslandTime.stay(
+            channel = "default",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "1_override",
+            hasText = true,
+            marqueeHookReady = true,
+            marqueeText = "Merhaba",
+            autoExpand = false,
+        )
+        assertEquals(true, compact.timeoutSecs >= 15)
+        assertEquals(null, compact.expandedTimeSecs)
+        assertEquals(
+            compact,
+            IslandTime.stay(
+                channel = "default",
+                normal = 15,
+                job = Job.NONE,
+                marqueeEnabled = true,
+                marqueeAutoHide = "1",
+                hasText = true,
+                marqueeHookReady = true,
+                marqueeText = "Merhaba",
+                autoExpand = false,
+            ),
+        )
+    }
+
+    @Test
+    fun stayPreferencePrecedenceTableChannelThenAppThenGlobal() {
+        data class Row(
+            val chTimeout: String,
+            val chKeep: String,
+            val appTimeout: String,
+            val appKeep: String,
+            val globalKeep: Boolean,
+            val expectedTimeout: String,
+            val expectedKeep: Boolean,
+        )
+
+        val rows = listOf(
+            // Channel explicit timeout always wins over channel/app/global keep-until-read.
+            Row("8", "on", "5", "on", true, "8", false),
+            Row("8", "default", "15", "off", true, "8", false),
+            // Y-2 core case: channel keep=on MUST beat app explicit timeout.
+            Row("default", "on", "5", "off", false, "default", true),
+            Row("default", "on", "15", "default", false, "default", true),
+            // Channel keep=off suppresses app/global keep and falls back to app timeout (or global default).
+            Row("default", "off", "10", "on", true, "10", false),
+            Row("default", "off", "default", "on", true, "default", false),
+            // Channel both default -> app explicit timeout beats app/global keep.
+            Row("default", "default", "12", "on", true, "12", false),
+            Row("default", "default", "12", "default", true, "12", false),
+            // Channel both default, app timeout default -> app keep wins over global.
+            Row("default", "default", "default", "on", false, "default", true),
+            Row("default", "default", "default", "off", true, "default", false),
+            // All default -> global keep decides.
+            Row("default", "default", "default", "default", true, "default", true),
+            Row("default", "default", "default", "default", false, "default", false),
+        )
+
+        for (r in rows) {
+            val resolved = IslandTime.resolveStayPreference(
+                channelTimeout = r.chTimeout,
+                channelKeepUntilRead = r.chKeep,
+                appTimeout = r.appTimeout,
+                appKeepUntilRead = r.appKeep,
+                defaultKeepUntilRead = r.globalKeep,
+            )
+            assertEquals("Row failed: $r", IslandTime.StayPreference(r.expectedTimeout, r.expectedKeep), resolved)
+        }
+
+        // End-to-end with stay(): channel keep=on + app timeout=5s yields 3600s keep-until-read.
+        val pref = IslandTime.resolveStayPreference("default", "on", "5", "off", false)
+        val stay = IslandTime.stay(
+            channel = pref.effectiveTimeout,
+            appTimeout = "default",
+            normal = 5,
+            job = Job.NONE,
+            keepUntilRead = pref.keepUntilRead,
+        )
+        assertTrue(stay.keepUntilRead)
+        assertEquals(IslandTime.ACTIVITY_SECS, stay.timeoutSecs)
+    }
+
+    @Test
+    fun quickCardLetsAMessageLongerThanOneLineScrollOnce() {
+        fun pass(chars: Int, secs: Int) = IslandTime.stay(
+            channel = "default",
+            normal = secs,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            hasText = true,
+            marqueeHookReady = true,
+            marqueeText = "a".repeat(chars),
+            autoExpand = true,
+        ).autoExpandMarqueePass
+        assertFalse(pass(chars = 20, secs = 5))
+        assertTrue(pass(chars = 100, secs = 5))
+        assertFalse(pass(chars = 100, secs = 15))
+    }
+
+    @Test
+    fun autoExpandLongOverflowTextFinishesOneMarqueePassWithoutExtendingCard() {
+        val d2Msg = "Bu cok uzun bir WhatsApp mesajidir ve kart kendiliginden acildiginda tam 15 saniye acik kalip sure dolunca ada ile birlikte kapanmalidir ekstra sayac acmamalidir."
+        val d2Stay = IslandTime.stay(
+            channel = "default",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "off",
+            hasText = true,
+            marqueeHookReady = true,
+            marqueeText = d2Msg,
+            autoExpand = true,
+        )
+        assertEquals(
+            IslandTime.Stay(timeoutSecs = 15, textStaySecs = null, keepUntilRead = false, expandedTimeSecs = 15, autoExpandMarqueePass = false),
+            d2Stay,
+        )
+
+        // Y-3: 300-char text overflows card -> card stays at baseSecs (5s), island allows 1 marquee pass.
+        val msg300 = "a".repeat(300)
+        val overflowStay = IslandTime.stay(
+            channel = "default",
+            normal = 5,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "off",
+            hasText = true,
+            marqueeHookReady = true,
+            marqueeText = msg300,
+            autoExpand = true,
+        )
+        assertEquals(5, overflowStay.expandedTimeSecs)
+        assertTrue(overflowStay.autoExpandMarqueePass)
+        assertEquals(null, overflowStay.textStaySecs)
+        assertTrue(overflowStay.timeoutSecs >= 5 + IslandTime.MARQUEE_LOOP_BUDGET_SECS + IslandTime.MARQUEE_CAP_MARGIN_SECS)
+
+        // If marquee is off or hook not ready, even 300-char text closes together at baseSecs.
+        val marqueeOff = IslandTime.stay(
+            channel = "default",
+            normal = 5,
+            job = Job.NONE,
+            marqueeEnabled = false,
+            marqueeHookReady = true,
+            marqueeText = msg300,
+            autoExpand = true,
+        )
+        assertFalse(marqueeOff.autoExpandMarqueePass)
+        assertEquals(5, marqueeOff.timeoutSecs)
+        assertEquals(5, marqueeOff.expandedTimeSecs)
+
+        val hookNotReady = IslandTime.stay(
+            channel = "default",
+            normal = 5,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeHookReady = false,
+            marqueeText = msg300,
+            autoExpand = true,
+        )
+        assertFalse(hookNotReady.autoExpandMarqueePass)
+        assertEquals(5, hookNotReady.timeoutSecs)
+    }
+
+    @Test
+    fun updateExpandLongTextCapCoversCardPlusGraceAndPass() {
+        // Long text with updateExpand=true gets enough cap for card + layout grace + 1 marquee pass + margin.
+        val updateLong = IslandTime.stay(
+            channel = "default",
+            normal = 15,
+            job = Job.NONE,
+            marqueeEnabled = true,
+            marqueeAutoHide = "off",
+            hasText = true,
+            marqueeHookReady = true,
+            marqueeText = "a".repeat(300),
+            autoExpand = false,
+            updateExpand = true,
+        )
+        assertEquals(15, updateLong.expandedTimeSecs)
+        assertEquals(15, updateLong.textStaySecs)
+        assertTrue(
+            updateLong.timeoutSecs >= 15 +
+                MarqueeDismissPolicy.AUTO_EXPAND_LAYOUT_GRACE_SECS +
+                IslandTime.MARQUEE_LOOP_BUDGET_SECS +
+                IslandTime.MARQUEE_CAP_MARGIN_SECS,
+        )
     }
 }

@@ -22,7 +22,18 @@ internal data class ProcessStatus(
     val spectrumRoute: String = "",
     val originalStandby: Boolean = false,
     val originalDetected: Boolean = false,
-)
+) {
+    /** HyperOS's own switch for the island is off, so no module can show one. */
+    val islandSwitchedOff: Boolean get() = !gateOpen && SWITCHED_OFF.containsMatchIn(gateDetail)
+
+    /** The phone allows the island but the plugin says no; seen with a plugin modified by its user. */
+    val islandPluginOff: Boolean get() = !gateOpen && PLUGIN_OFF.containsMatchIn(gateDetail)
+
+    private companion object {
+        val SWITCHED_OFF = Regex("feature=false property=(0|n|no|off|false) ")
+        val PLUGIN_OFF = Regex("window=true feature=false property=(1|y|yes|on|true|unset) ")
+    }
+}
 
 /**
  * Everything the status page shows and copies. It holds no notification text, no names of people and
@@ -75,6 +86,8 @@ internal data class StatusReport(
         SYSTEM_UI_SILENT(true),
         SYSTEM_UI_OLD(true),
         ISLAND_UNSUPPORTED(true),
+        ISLAND_SWITCHED_OFF(true),
+        ISLAND_PLUGIN_OFF(true),
         ISLAND_CLOSED(true),
         NO_APPS(true),
         HOOK_ERRORS(true),
@@ -106,6 +119,8 @@ internal data class StatusReport(
                 when {
                     ui.gateOpen -> Finding.ISLAND_OPEN
                     focusProtocol < ISLAND_PROTOCOL -> Finding.ISLAND_UNSUPPORTED
+                    ui.islandSwitchedOff -> Finding.ISLAND_SWITCHED_OFF
+                    ui.islandPluginOff -> Finding.ISLAND_PLUGIN_OFF
                     else -> Finding.ISLAND_CLOSED
                 },
             )
@@ -121,7 +136,7 @@ internal data class StatusReport(
 
     /** English and fixed, so that reports from every language can be compared. */
     fun toText(): String = buildString {
-        appendLine("xHyperIsland status report")
+        appendLine("HyperXland status report")
         appendLine("Created: ${time(createdAt, "yyyy-MM-dd HH:mm:ss")}")
         appendLine("App: $appVersion ($versionCode), built $buildTime, installed ${time(installedAt, "yyyy-MM-dd HH:mm:ss")}")
         appendLine("Phone started: ${time(phoneStartedAt, "yyyy-MM-dd HH:mm:ss")}")

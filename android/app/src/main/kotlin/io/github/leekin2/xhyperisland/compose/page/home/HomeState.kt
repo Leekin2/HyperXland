@@ -189,6 +189,36 @@ internal fun buildHomeAppsPreview(
 
 internal fun isDownloadsRowVisible(downloadsInstalled: Boolean): Boolean = downloadsInstalled
 
+internal enum class HomeMessageStay {
+    Short,
+    Normal,
+    KeepUntilRead,
+    Custom,
+}
+
+internal enum class HomeTimeoutSlot {
+    Short5,
+    Normal10,
+    Custom,
+    KeepUntilRead,
+}
+
+internal fun resolveHomeMessageStay(timeoutSecs: Long, keepUntilRead: Boolean): HomeMessageStay = when {
+    keepUntilRead -> HomeMessageStay.KeepUntilRead
+    timeoutSecs == 5L -> HomeMessageStay.Short
+    timeoutSecs == 10L -> HomeMessageStay.Normal
+    else -> HomeMessageStay.Custom
+}
+
+internal fun resolveHomeTimeoutSlot(timeoutSecs: Long, keepUntilRead: Boolean): HomeTimeoutSlot = when {
+    keepUntilRead -> HomeTimeoutSlot.KeepUntilRead
+    timeoutSecs == 5L -> HomeTimeoutSlot.Short5
+    timeoutSecs == 10L -> HomeTimeoutSlot.Normal10
+    else -> HomeTimeoutSlot.Custom
+}
+
+internal fun isCustomHomeTimeout(timeoutSecs: Long): Boolean = timeoutSecs != 5L && timeoutSecs != 10L
+
 @Stable
 internal class HomeOverviewState(private val prefs: FlutterPrefsRepository) {
     var status by mutableStateOf<ModuleState?>(null)
@@ -203,7 +233,13 @@ internal class HomeOverviewState(private val prefs: FlutterPrefsRepository) {
         private set
     var copyCodeEnabled by mutableStateOf(prefs.getBoolean(CorePrefKeys.PREF_COPY_CODE, false))
         private set
+    var recentMessagesEnabled by mutableStateOf(prefs.getBoolean(CorePrefKeys.PREF_RECENT_MESSAGES, false))
+        private set
     var downloadsEnabled by mutableStateOf(DOWNLOAD_MANAGER_PACKAGE in prefs.enabledPackages())
+        private set
+    var defaultTimeoutSecs by mutableStateOf(prefs.getLong(PREF_DEFAULT_TIMEOUT, 5L))
+        private set
+    var keepUntilReadEnabled by mutableStateOf(prefs.getBoolean(PREF_DEFAULT_KEEP_UNTIL_READ, false))
         private set
     var downloadsInstalled by mutableStateOf(false)
         private set
@@ -231,9 +267,49 @@ internal class HomeOverviewState(private val prefs: FlutterPrefsRepository) {
         prefs.putBoolean(CorePrefKeys.PREF_COPY_CODE, enabled)
     }
 
+    fun updateRecentMessages(enabled: Boolean) {
+        recentMessagesEnabled = enabled
+        prefs.putBoolean(CorePrefKeys.PREF_RECENT_MESSAGES, enabled)
+    }
+
+    fun updateKeepUntilRead(enabled: Boolean) {
+        keepUntilReadEnabled = enabled
+        prefs.putBoolean(PREF_DEFAULT_KEEP_UNTIL_READ, enabled)
+    }
+
+    fun updateTimeoutSeconds(seconds: Long) {
+        val clamped = seconds.coerceAtLeast(1L)
+        defaultTimeoutSecs = clamped
+        keepUntilReadEnabled = false
+        prefs.putLong(PREF_DEFAULT_TIMEOUT, clamped)
+        prefs.putBoolean(PREF_DEFAULT_KEEP_UNTIL_READ, false)
+    }
+
     fun updateDownloads(enabled: Boolean) {
         downloadsEnabled = enabled
         prefs.setAppEnabled(DOWNLOAD_MANAGER_PACKAGE, enabled)
+    }
+
+    fun updateMessageStay(choice: HomeMessageStay) {
+        when (choice) {
+            HomeMessageStay.Short -> {
+                defaultTimeoutSecs = 5L
+                keepUntilReadEnabled = false
+                prefs.putLong(PREF_DEFAULT_TIMEOUT, 5L)
+                prefs.putBoolean(PREF_DEFAULT_KEEP_UNTIL_READ, false)
+            }
+            HomeMessageStay.Normal -> {
+                defaultTimeoutSecs = 10L
+                keepUntilReadEnabled = false
+                prefs.putLong(PREF_DEFAULT_TIMEOUT, 10L)
+                prefs.putBoolean(PREF_DEFAULT_KEEP_UNTIL_READ, false)
+            }
+            HomeMessageStay.KeepUntilRead -> {
+                keepUntilReadEnabled = true
+                prefs.putBoolean(PREF_DEFAULT_KEEP_UNTIL_READ, true)
+            }
+            HomeMessageStay.Custom -> Unit
+        }
     }
 
     fun resetCrashGuard() {
@@ -264,11 +340,20 @@ internal class HomeOverviewState(private val prefs: FlutterPrefsRepository) {
             CorePrefKeys.PREF_COPY_CODE -> {
                 copyCodeEnabled = prefs.getBoolean(CorePrefKeys.PREF_COPY_CODE, false)
             }
+            CorePrefKeys.PREF_RECENT_MESSAGES -> {
+                recentMessagesEnabled = prefs.getBoolean(CorePrefKeys.PREF_RECENT_MESSAGES, false)
+            }
             CorePrefKeys.PREF_RUN_WITH_ORIGINAL -> {
                 runWithOriginal = prefs.getBoolean(CorePrefKeys.PREF_RUN_WITH_ORIGINAL, false)
             }
             CorePrefKeys.PREF_ORIGINAL_CONFIRMED_OFF -> {
                 originalConfirmedOff = prefs.getBoolean(CorePrefKeys.PREF_ORIGINAL_CONFIRMED_OFF, false)
+            }
+            PREF_DEFAULT_TIMEOUT -> {
+                defaultTimeoutSecs = prefs.getLong(PREF_DEFAULT_TIMEOUT, 5L)
+            }
+            PREF_DEFAULT_KEEP_UNTIL_READ -> {
+                keepUntilReadEnabled = prefs.getBoolean(PREF_DEFAULT_KEEP_UNTIL_READ, false)
             }
         }
     }
@@ -396,3 +481,5 @@ internal const val HOME_REQUIRED_FOCUS_PROTOCOL = 3
 internal const val HOME_ANDROID_15_SDK = 35
 internal const val HOME_MAX_PREVIEW_ICONS = 4
 private const val PREF_GENERIC_WHITELIST = "pref_generic_whitelist"
+private const val PREF_DEFAULT_TIMEOUT = "pref_default_timeout"
+private const val PREF_DEFAULT_KEEP_UNTIL_READ = "pref_default_keep_until_read"

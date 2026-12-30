@@ -218,6 +218,7 @@ object ConfigManager {
             val json = appConfigJson(pkg) ?: continue
             collectFieldValue(json.optJSONObject("toast"), name, values)
             collectFieldValue(json.optJSONObject("notification"), name, values)
+            collectFieldValue(json.optJSONObject("channels")?.optJSONObject("defaults"), name, values)
             val channelSettings = json.optJSONObject("channels")?.optJSONObject("settings")
             if (channelSettings != null) {
                 val keys = channelSettings.keys()
@@ -250,6 +251,14 @@ object ConfigManager {
         parseAppField(key, notificationFields)?.let { field ->
             val config = appConfigJson(field.pkg) ?: return null
             return config.optJSONObject("notification")?.opt(field.name)?.takeUnless { it == JSONObject.NULL }
+                ?: AppConfigMissing
+        }
+        parseAppField(key, appChannelDefaultFields)?.let { field ->
+            val config = appConfigJson(field.pkg) ?: return null
+            return config.optJSONObject("channels")
+                ?.optJSONObject("defaults")
+                ?.opt(field.name)
+                ?.takeUnless { it == JSONObject.NULL }
                 ?: AppConfigMissing
         }
         if (key.startsWith("pref_channels_")) {
@@ -381,6 +390,7 @@ object ConfigManager {
 
     private val toastFields = sortedFields(ConfigStorageSchema.toastFields)
     private val notificationFields = sortedFields(ConfigStorageSchema.notificationFields)
+    private val appChannelDefaultFields = sortedFields(ConfigStorageSchema.appChannelDefaultFields)
     private val channelFields = sortedFields(ConfigStorageSchema.channelFields)
 
     private fun sortedFields(fields: Map<String, ConfigStorageSchema.LegacyField>): List<Pair<String, String>> =

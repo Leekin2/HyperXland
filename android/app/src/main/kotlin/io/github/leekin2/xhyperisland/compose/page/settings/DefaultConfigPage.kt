@@ -61,13 +61,11 @@ internal fun DefaultConfigPage(
         stringResource(R.string.disabled_option),
         stringResource(R.string.follow_dynamic_color),
     )
-    val marqueeAutoHideValues = remember { listOf("off", "1", "2", "1_override", "2_override") }
+    val marqueeAutoHideValues = remember { listOf("off", "1", "2") }
     val marqueeAutoHideLabels = listOf(
         stringResource(R.string.disabled_option),
         stringResource(R.string.marquee_once),
         stringResource(R.string.marquee_twice),
-        stringResource(R.string.marquee_once_override),
-        stringResource(R.string.marquee_twice_override),
     )
     val statusBarIconValues = remember {
         listOf(STATUS_BAR_ICON_SHOW, STATUS_BAR_ICON_HIDE, STATUS_BAR_ICON_SYSTEM)
@@ -148,6 +146,13 @@ internal fun DefaultConfigPage(
                         showTimeoutDialog = true
                     },
                 )
+                SwitchPreference(
+                    checked = settings.keepUntilRead,
+                    onCheckedChange = { update(settings.copy(keepUntilRead = it)) },
+                    title = stringResource(R.string.keep_until_read),
+                    summary = stringResource(R.string.keep_until_read_summary),
+                    insideMargin = DEFAULT_ITEM_MARGIN,
+                )
             }
         }
         item {
@@ -162,7 +167,9 @@ internal fun DefaultConfigPage(
                 )
                 PageDropdownPreference(
                     items = marqueeAutoHideLabels,
-                    selectedIndex = marqueeAutoHideValues.indexOf(settings.marqueeAutoHide).coerceAtLeast(0),
+                    selectedIndex = marqueeAutoHideValues.indexOf(
+                        settings.marqueeAutoHide.removeSuffix("_override"),
+                    ).coerceAtLeast(0),
                     title = stringResource(R.string.marquee_auto_hide),
                     summary = stringResource(R.string.marquee_auto_hide_summary),
                     enabled = settings.marquee,

@@ -9,6 +9,8 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.widget.Toast
 import io.github.leekin2.xhyperisland.R
+import io.github.leekin2.xhyperisland.compose.data.FlutterPrefsRepository
+import io.github.leekin2.xhyperisland.core.data.CorePrefKeys
 import io.github.leekin2.xhyperisland.xposed.utils.safely
 
 /**
@@ -104,6 +106,26 @@ object ReplyDemo {
             activeDialog?.dismissSafely()
             demoStore.setOpen(entry.chat)
             var createdBox: ReplyBox? = null
+            val prefs = FlutterPrefsRepository(context)
+            val recentDemoLines = if (prefs.getBoolean(CorePrefKeys.PREF_RECENT_MESSAGES, false)) {
+                val recent1 = runCatching {
+                    context.getString(R.string.island_reply_test_recent_1)
+                }.getOrDefault("Can: I'll be there in 10 minutes 🚗")
+                val recent2 = runCatching {
+                    context.getString(R.string.island_reply_test_recent_2)
+                }.getOrDefault("Should I grab some bread?")
+                val recent3 = runCatching {
+                    context.getString(R.string.island_reply_test_recent_3, sender)
+                }.getOrDefault("$sender: Yes please 🍞")
+                listOf(
+                    "$sender: $sampleMessage",
+                    recent1,
+                    recent2,
+                    recent3,
+                )
+            } else {
+                emptyList()
+            }
             val box = ReplyBox(
                 context = context,
                 useSystemWindowType = false,
@@ -116,12 +138,15 @@ object ReplyDemo {
                     replyHint = entry.replyHint,
                     avatar = entry.avatar,
                     draft = entry.draft,
+                    quickReplies = currentQuickReplies(context),
+                    recentLines = recentDemoLines,
+                    glassStyle = ReplyGlassStyle.resolveFromAppPrefs(context, prefs),
                 ),
                 callbacks = object : ReplyBox.Callbacks {
-                    override fun onSend(chat: Long, text: String): ReplySender.Result {
+                    override fun onSend(chat: Long, text: String, preserveDraft: Boolean): ReplySender.Result {
                         val current = demoStore.chat(chat)?.replyAction ?: return ReplySender.Result.Canceled
                         val result = ReplySender.send(appCtx, current, text)
-                        if (result == ReplySender.Result.Sent) {
+                        if (result == ReplySender.Result.Sent && !preserveDraft) {
                             demoStore.clearDraft(chat)
                         }
                         return result
@@ -149,6 +174,17 @@ object ReplyDemo {
             createdBox = box
             activeDialog = box
             box.show()
+        }
+    }
+
+    private fun currentQuickReplies(context: Context): List<String> {
+        val prefs = FlutterPrefsRepository(context)
+        if (!prefs.getBoolean(CorePrefKeys.PREF_ISLAND_REPLY, false)) return emptyList()
+        if (!prefs.getBoolean(CorePrefKeys.PREF_ISLAND_QUICK_REPLIES, false)) return emptyList()
+        return if (prefs.contains(CorePrefKeys.PREF_ISLAND_QUICK_REPLIES_ITEMS)) {
+            QuickReplies.decode(prefs.getString(CorePrefKeys.PREF_ISLAND_QUICK_REPLIES_ITEMS, ""))
+        } else {
+            QuickReplies.defaults(context)
         }
     }
 }

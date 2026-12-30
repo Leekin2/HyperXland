@@ -5,6 +5,7 @@ import io.github.leekin2.xhyperisland.xposed.diagnostics.profiledHook
 import android.content.Context
 import android.content.res.Resources
 import android.util.TypedValue
+import android.view.View
 import io.github.leekin2.xhyperisland.xposed.ConfigManager
 import io.github.leekin2.xhyperisland.xposed.hook.BaseHook
 import io.github.leekin2.xhyperisland.xposed.utils.HookUtils
@@ -12,7 +13,9 @@ import io.github.leekin2.xhyperisland.xposed.utils.ResourceDimenHook
 import io.github.leekin2.xhyperisland.xposed.utils.brief
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import io.github.libxposed.api.XposedModule
+import java.util.Collections
 import java.util.WeakHashMap
+import kotlin.math.abs
 
 object BigIslandMinWidthHook : BaseHook() {
 
@@ -21,6 +24,7 @@ object BigIslandMinWidthHook : BaseHook() {
     private const val KEY_MIN_WIDTH = "pref_big_island_min_width"
     private const val KEY_SMALL_WIDTH = "pref_small_island_width"
     private const val KEY_SMALL_OFFSET = "pref_small_island_horizontal_offset"
+    private const val STOCK_SMALL_WIDTH_DP = 34
     private const val ISLAND_SPACE_RESOURCE = "island_space"
     private const val BASE_CONTENT_VIEW_CLASS =
         "miui.systemui.dynamicisland.window.content.DynamicIslandBaseContentView"
@@ -51,6 +55,9 @@ object BigIslandMinWidthHook : BaseHook() {
     private var hookedLegacyCalculateMaxWidthWithSmall = false
     private var hookedModernCalculateMaxWidthWithSmall = false
     private var hookedSetMaxWidth = false
+    private val hookedContentShift = Collections.synchronizedSet(
+        Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>()),
+    )
     private val hookedHelpers = WeakHashMap<Class<*>, Unit>()
     private val registrationLock = Any()
     private var dynamicClassLoaderCallbackRegistered = false
@@ -102,6 +109,45 @@ object BigIslandMinWidthHook : BaseHook() {
             0f
         }
         return configuredPx.coerceIn(lower, upper)
+    }
+
+    /**
+     * How far the island's middle moves when a small island joins it. HyperOS shifts the content by a
+     * constant that only fits its own small island width; null keeps that constant where the island is
+     * not centred on the screen, as on tablets.
+     */
+    internal fun contentShiftWithSmall(
+        x: Int,
+        width: Int,
+        xWithSmall: Int,
+        widthWithSmall: Int,
+        screenWidth: Int,
+    ): Float? {
+        val middle = x + width / 2f
+        if (width <= 0 || widthWithSmall <= 0 || abs(middle - screenWidth / 2f) > 2f) return null
+        return xWithSmall + widthWithSmall / 2f - middle
+    }
+
+    private fun hookContentShift(module: XposedModule, clazz: Class<*>) {
+        val int = Int::class.javaPrimitiveType
+        val method = clazz.declaredMethods.firstOrNull {
+            it.name == "computeBigIslandTx" && it.returnType == Float::class.javaPrimitiveType &&
+                it.parameterTypes.contentEquals(arrayOf(int, int, int, int))
+        } ?: return
+        if (!hookedContentShift.add(clazz)) return
+        module.profiledHook("BigIslandMinWidthHook", method).intercept { chain ->
+            val stock = chain.proceed()
+            val shift = runCatching {
+                if (widthSnapshot.smallWidthDp == STOCK_SMALL_WIDTH_DP) return@runCatching null
+                val screenWidth = (chain.thisObject as View).resources.displayMetrics.widthPixels
+                contentShiftWithSmall(
+                    chain.args[0] as Int, chain.args[1] as Int,
+                    chain.args[2] as Int, chain.args[3] as Int, screenWidth,
+                )
+            }.getOrNull()
+            shift ?: stock
+        }
+        log(module) { "hooked computeBigIslandTx" }
     }
 
     private fun resolveConfiguredMaxPadWidthPx(resources: Resources): Float? {
@@ -237,6 +283,7 @@ object BigIslandMinWidthHook : BaseHook() {
     private fun hookBaseContentView(module: XposedModule, classLoader: ClassLoader) {
         try {
             val clazz = classLoader.loadClass(BASE_CONTENT_VIEW_CLASS)
+            hookContentShift(module, clazz)
 
             // 旧版 SystemUI 将双岛宽度计算放在 BaseContentView 中。
             if (!hookedLegacyCalculateMaxWidthWithSmall) {

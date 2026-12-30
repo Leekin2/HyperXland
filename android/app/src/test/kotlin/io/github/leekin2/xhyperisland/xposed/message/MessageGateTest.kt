@@ -512,7 +512,7 @@ class MessageGateTest {
         gate.onShown("dl", null, now = 99_000L, packageName = "com.app", isLive = true)
         gate.onShown("dl", null, now = 99_500L, packageName = "com.app", isLive = true, liveFinished = true)
         val result = cardPost(text = "Tamamlandi").copy(packageName = "com.app", importance = 2, terminalResult = true)
-        assertEquals(MessageGate.Decision(MessageGate.Action.SHOW, "restyle"), gate.decide(result))
+        assertEquals(MessageGate.Decision(MessageGate.Action.SHOW, "restyle", liveResult = true), gate.decide(result))
         assertTrue(gate.decide(result.copy(postTime = 101_000L, now = 101_300L)).cardOnly)
     }
 
@@ -1827,5 +1827,114 @@ class MessageGateTest {
                 category = "progress",
             ),
         )
+    }
+
+    @Test
+    fun completedDownloadAfterShownLiveIslandMarksLiveResultForBothCardModes() {
+        for (opensForNews in listOf(false, true)) {
+            val gate = MessageGate()
+            val pkg = "org.mozilla.firefox"
+            val progressKey = "0|$pkg|530|null|1000"
+            val resultKey = "0|$pkg|531|null|1000"
+
+            // Step 1: Progress island is shown for the package.
+            val progress = basePost(
+                key = progressKey,
+                packageName = pkg,
+                kind = if (opensForNews) MessageGate.Kind.RESTYLE else MessageGate.Kind.LIVE,
+                signature = "dosya.zip\u000040%\u0000p=40\u0000f=false",
+                postTime = 10_000L,
+                now = 10_000L,
+                liveAllowed = true,
+            ).copy(opensForNews = opensForNews)
+            assertEquals(MessageGate.Action.SHOW, gate.decide(progress).action)
+            gate.onShown(progressKey, null, now = 10_000L, packageName = pkg, isLive = true)
+
+            // Step 2: Progress notification is cancelled and a separate "Download completed" notification arrives.
+            gate.onRemoved(progressKey, now = 12_000L)
+            val result = basePost(
+                key = resultKey,
+                packageName = pkg,
+                kind = if (opensForNews) MessageGate.Kind.RESTYLE else MessageGate.Kind.MESSAGE,
+                signature = "dosya.zip\u0000Download completed",
+                postTime = 12_500L,
+                now = 12_500L,
+                importance = 3,
+                terminalResult = true,
+            ).copy(opensForNews = opensForNews)
+            val decision = gate.decide(result)
+            assertEquals("opensForNews=$opensForNews", MessageGate.Action.SHOW, decision.action)
+            assertTrue("opensForNews=$opensForNews must mark liveResult=true", decision.liveResult)
+        }
+    }
+
+    @Test
+    fun standaloneDownloadResultWithoutPriorLiveIslandDoesNotMarkLiveResult() {
+        for (opensForNews in listOf(false, true)) {
+            val gate = MessageGate()
+            val pkg = "org.mozilla.firefox"
+            val result = basePost(
+                key = "0|$pkg|532|null|1000",
+                packageName = pkg,
+                kind = if (opensForNews) MessageGate.Kind.RESTYLE else MessageGate.Kind.MESSAGE,
+                signature = "tek.zip\u0000Download completed",
+                postTime = 20_000L,
+                now = 20_000L,
+                importance = 3,
+                terminalResult = true,
+            ).copy(opensForNews = opensForNews)
+            val decision = gate.decide(result)
+            assertEquals("opensForNews=$opensForNews", MessageGate.Action.SHOW, decision.action)
+            assertFalse("opensForNews=$opensForNews without prior live island must keep liveResult=false", decision.liveResult)
+        }
+    }
+
+    @Test
+    fun messageModeNotNewDecisionsMarkRepeatedWhileGenuineSecondOkStaysNotRepeated() {
+        val gate = MessageGate()
+        val first = basePost(
+            key = "0|com.example.msg|1|null|1000",
+            packageName = "com.example.msg",
+            kind = MessageGate.Kind.MESSAGE,
+            signature = "Ali\u0000ok",
+            messageTime = 0L,
+            postTime = 100_000L,
+            now = 100_100L,
+        )
+        val firstDec = gate.decide(first)
+        assertEquals(MessageGate.Action.SHOW, firstDec.action)
+        assertFalse(firstDec.repeated)
+        gate.onShown(first.key, first.groupKey, now = 100_100L)
+
+        // Repost 5s later with same signature -> HOLD not_new_recent_island with repeated=true.
+        val repeatHold = gate.decide(first.copy(postTime = 105_000L, now = 105_100L))
+        assertEquals(MessageGate.Action.HOLD, repeatHold.action)
+        assertEquals("not_new_recent_island", repeatHold.reason)
+        assertTrue(repeatHold.repeated)
+
+        // Repost with canHold=false -> LEAVE not_new with repeated=true.
+        val repeatLeave = gate.decide(first.copy(postTime = 106_000L, now = 106_100L, canHold = false))
+        assertEquals(MessageGate.Action.LEAVE, repeatLeave.action)
+        assertEquals("not_new", repeatLeave.reason)
+        assertTrue(repeatLeave.repeated)
+
+        // Genuine second "ok" after the 60s dedup window -> SHOW with repeated=false.
+        val genuineSecondAfterWindow = gate.decide(
+            first.copy(
+                postTime = 170_000L,
+                now = 170_100L,
+            ),
+        )
+        assertEquals(MessageGate.Action.SHOW, genuineSecondAfterWindow.action)
+        assertFalse(genuineSecondAfterWindow.repeated)
+
+        // Genuine second "ok" with messageTime advancing -> SHOW with repeated=false.
+        val timedFirst = first.copy(key = "0|com.example.msg|2|null|1000", messageTime = 100_000L)
+        assertEquals(MessageGate.Action.SHOW, gate.decide(timedFirst).action)
+        gate.onShown(timedFirst.key, timedFirst.groupKey, now = 100_100L)
+        assertTrue(gate.decide(timedFirst.copy(postTime = 105_000L, now = 105_100L)).repeated)
+        val timedSecond = gate.decide(timedFirst.copy(messageTime = 110_000L, postTime = 110_000L, now = 110_100L))
+        assertEquals(MessageGate.Action.SHOW, timedSecond.action)
+        assertFalse(timedSecond.repeated)
     }
 }

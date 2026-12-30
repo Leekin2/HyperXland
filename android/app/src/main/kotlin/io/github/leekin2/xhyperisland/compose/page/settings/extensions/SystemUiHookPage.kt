@@ -16,6 +16,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.StatusBarIconLook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.StatusBarIconsHook
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.LongPreferenceSlider
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.SliderUnit
 import io.github.leekin2.xhyperisland.compose.component.AppSnackbarHost
 import io.github.leekin2.xhyperisland.compose.component.imageVector
 import io.github.leekin2.xhyperisland.R
@@ -47,6 +51,7 @@ internal fun SystemUiHookPage(
     val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
     val enabledText = stringResource(R.string.state_enabled)
     val disabledText = stringResource(R.string.state_disabled)
 
@@ -75,6 +80,8 @@ internal fun SystemUiHookPage(
         KEY_DISABLE_STATUS_BAR_PRIVACY_DOT,
         false,
     )
+    val hideStatusBar = rememberBooleanPreference(prefs, KEY_HIDE_STATUS_BAR, false)
+    val hideStatusBarLockscreen = rememberBooleanPreference(prefs, KEY_HIDE_STATUS_BAR_LOCKSCREEN, false)
 
     val scrollToTopMode = rememberStringPreference(
         prefs,
@@ -102,6 +109,7 @@ internal fun SystemUiHookPage(
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = RESTART_SCOPE_SYSTEM_UI,
+        restartDialogState = actions.restartDialogVisible,
     ) {
         item {
             SectionTitle(stringResource(R.string.config))
@@ -119,7 +127,7 @@ internal fun SystemUiHookPage(
                     ) {
                         effectLevel.value = index.toLong()
                         prefs.putLong(SystemUiEffectLevel.KEY, index.toLong())
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 PreferenceSwitch(
@@ -185,7 +193,7 @@ internal fun SystemUiHookPage(
                     if (actions.request(value, listOf(PKG_SYSTEM_UI), scopeFailed)) {
                         hideFaceIcon.value = value
                         prefs.putBoolean(KEY_HIDE_FACE_UNLOCK_ICON, value)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 PreferenceSwitch(
@@ -276,6 +284,60 @@ internal fun SystemUiHookPage(
                         prefs.putBoolean(KEY_DISABLE_STATUS_BAR_PRIVACY_DOT, value)
                     }
                 }
+                PreferenceSwitch(
+                    title = stringResource(R.string.ext_hide_status_bar),
+                    summary = stringResource(R.string.ext_hide_status_bar_summary),
+                    icon = null,
+                    checked = hideStatusBar.value,
+                ) { value ->
+                    if (actions.request(value, listOf(PKG_SYSTEM_UI), scopeFailed)) {
+                        hideStatusBar.value = value
+                        prefs.putBoolean(KEY_HIDE_STATUS_BAR, value)
+                    }
+                }
+                AnimatedVisibility(hideStatusBar.value) {
+                    PreferenceSwitch(
+                        title = stringResource(R.string.ext_hide_status_bar_lockscreen),
+                        summary = stringResource(R.string.ext_hide_status_bar_lockscreen_summary),
+                        icon = null,
+                        checked = hideStatusBarLockscreen.value,
+                    ) { value ->
+                        hideStatusBarLockscreen.value = value
+                        prefs.putBoolean(KEY_HIDE_STATUS_BAR_LOCKSCREEN, value)
+                    }
+                }
+            }
+        }
+        item {
+            SectionTitle(stringResource(R.string.ext_status_bar_icons))
+            AppCard(modifier = Modifier.fillMaxWidth()) {
+                LongPreferenceSlider(
+                    prefs = prefs,
+                    key = StatusBarIconsHook.PREF_SCALE,
+                    titleRes = R.string.ext_status_bar_icon_size,
+                    minimum = StatusBarIconLook.SCALE.first.toLong(),
+                    maximum = StatusBarIconLook.SCALE.last.toLong(),
+                    default = StatusBarIconLook.DEFAULT_SCALE.toLong(),
+                    increment = 5,
+                    unit = SliderUnit.Percent,
+                    followSystemAtDefault = true,
+                )
+                LongPreferenceSlider(
+                    prefs = prefs,
+                    key = StatusBarIconsHook.PREF_OFFSET_Y,
+                    titleRes = R.string.ext_status_bar_icon_height,
+                    minimum = StatusBarIconLook.OFFSET_Y.first.toLong(),
+                    maximum = StatusBarIconLook.OFFSET_Y.last.toLong(),
+                    default = 0,
+                )
+                LongPreferenceSlider(
+                    prefs = prefs,
+                    key = StatusBarIconsHook.PREF_SIDE_INSET,
+                    titleRes = R.string.ext_status_bar_icon_side,
+                    minimum = StatusBarIconLook.SIDE_INSET.first.toLong(),
+                    maximum = StatusBarIconLook.SIDE_INSET.last.toLong(),
+                    default = 0,
+                )
             }
         }
     }

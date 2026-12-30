@@ -5,7 +5,7 @@
 -keep class * implements de.robv.android.xposed.IXposedHookZygoteInit { *; }
 
 # Keep all Xposed module classes except lab-only hooks (stripped when BuildConfig.LAB == false).
--keep class !io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.LabNotificationHooks,!io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.spectrum.LabSpectrumProbe,io.github.leekin2.xhyperisland.xposed.** { *; }
+-keep class !io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.LabNotificationHooks*,!io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.spectrum.LabSpectrumProbe*,io.github.leekin2.xhyperisland.xposed.** { *; }
 
 # Keep simple names of BaseHook subclasses outside .xposed (e.g. pet/CatIslandHook) for
 # StatusReport and HookManager.

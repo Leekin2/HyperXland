@@ -35,6 +35,7 @@ data class ReplyEntry<ActionT, IntentT, IconT>(
     val postTime: Long = 0L,
     val draft: String = "",
     val removedWhileOpen: Boolean = false,
+    val recentLines: List<String> = emptyList(),
 )
 
 /**
@@ -70,6 +71,7 @@ class ReplyStore<ActionT, IntentT, IconT>(
         user: Any? = null,
         identity: ChatIdentity = ChatIdentity(null, chatTitle),
         postTime: Long = 0L,
+        recentLines: List<String> = emptyList(),
     ): ReplyEntry<ActionT, IntentT, IconT> {
         val before = entries.remove(key)
         val known = listOfNotNull(before, parted?.takeIf { it.key == key })
@@ -100,6 +102,7 @@ class ReplyStore<ActionT, IntentT, IconT>(
             postTime = postTime,
             draft = known?.draft.orEmpty(),
             removedWhileOpen = false,
+            recentLines = recentLines,
         )
         entries[key] = entry
         evictIfNeeded()

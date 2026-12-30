@@ -13,6 +13,7 @@ import io.github.d4viddf.hyperisland_kit.models.ProgressTextInfo
 import io.github.d4viddf.hyperisland_kit.models.TextInfo
 import io.github.leekin2.xhyperisland.xposed.hook.FocusNotifStatusBarIconHook
 import io.github.leekin2.xhyperisland.xposed.logDebug
+import io.github.leekin2.xhyperisland.xposed.message.RecentMessageHistory
 import io.github.leekin2.xhyperisland.xposed.renderer.AOD_PICTURE
 import io.github.leekin2.xhyperisland.xposed.renderer.IslandRenderer
 import io.github.leekin2.xhyperisland.xposed.renderer.RendererContext
@@ -71,11 +72,12 @@ object ImageTextWithButtonsRenderer : IslandRenderer {
             val hyperActions = mutableListOf<HyperAction>()
 
             // setIconTextInfo() only writes the full key of a picture that the builder already knows.
-            val pictures = mapOf(
-                iconKey to vm.islandIcon,
-                focusIconKey to vm.focusIcon,
-                AOD_PICTURE to (vm.aodIcon ?: vm.islandIcon),
-            )
+            val includeAod = vm.aodText != "off"
+            val pictures = buildMap {
+                put(iconKey, vm.islandIcon)
+                put(focusIconKey, vm.focusIcon)
+                if (includeAod) put(AOD_PICTURE, vm.aodIcon ?: vm.islandIcon)
+            }
 
             val builder = HyperIslandNotification.Builder(context, vm.templateId, vm.focusTitle)
             pictures.forEach { (name, icon) -> builder.addPicture(HyperPicture(name, icon)) }
@@ -174,14 +176,43 @@ object ImageTextWithButtonsRenderer : IslandRenderer {
             flattenActionsToExtras(resourceBundle, extras)
 
             var jsonParam = fixTextButtonJson(builder.buildJsonParam())
-            if (applyWrap) jsonParam = wrapLongTextJson(jsonParam)
+            if (vm.useChatInfoCard) {
+                jsonParam = injectCallChatInfo(
+                    jsonParam = jsonParam,
+                    picProfileKey = "miui.focus.pic_$focusIconKey",
+                    title = vm.focusTitle,
+                    content = vm.focusContent,
+                    timerWhen = vm.timerWhen,
+                    timerSystemCurrent = vm.timerSystemCurrent,
+                    appIconPkg = vm.appIconPkg,
+                )
+            } else if (applyWrap && !vm.multiLineCard) {
+                jsonParam = wrapLongTextJson(jsonParam)
+            }
+            if (vm.islandEnabled && vm.timerWhen != null) {
+                jsonParam = injectBigIslandTimerInfo(
+                    jsonParam = jsonParam,
+                    timerWhen = vm.timerWhen,
+                    timerSystemCurrent = vm.timerSystemCurrent ?: System.currentTimeMillis(),
+                    showHighlightColor = vm.showRightHighlightColor,
+                )
+            }
             jsonParam = injectUpdatable(jsonParam, vm.updatable)
+            if (vm.islandEnabled && vm.expandedTimeSecs != null) {
+                jsonParam = injectExpandedTime(jsonParam, vm.expandedTimeSecs)
+            }
             if (vm.islandEnabled) jsonParam = injectHighlightColor(jsonParam, vm.highlightColor)
             jsonParam = injectOuterGlow(jsonParam, vm.outerGlow)
             jsonParam = injectOutEffectColor(jsonParam, vm.outEffectColor)
-            jsonParam = injectAodConfig(jsonParam, vm.aodTitle, aodIconKey)
+            if (includeAod) jsonParam = injectAodConfig(jsonParam, vm.aodTitle, aodIconKey)
             extras.putString("miui.focus.param", jsonParam)
             extras.cleanFocusParams()
+
+            if (vm.multiLineCard && vm.focusContent.contains("<br>")) {
+                extras.putBoolean(RecentMessageHistory.EXTRA_MULTILINE_CARD, true)
+            } else {
+                extras.remove(RecentMessageHistory.EXTRA_MULTILINE_CARD)
+            }
 
             if (vm.setFocusProxy && vm.showNotification) {
                 extras.putBoolean("hyperisland_focus_proxy", true)
@@ -201,6 +232,85 @@ object ImageTextWithButtonsRenderer : IslandRenderer {
             logDebug("HyperIsland") { "HyperIsland[$RENDERER_ID]: render error: ${e.brief()}" }
         }
     }
+}
+
+fun injectExpandedTime(
+    jsonParam: String,
+    expandedTimeSecs: Int,
+): String = try {
+    val json = org.json.JSONObject(jsonParam)
+    val pv2 = json.optJSONObject("param_v2") ?: return jsonParam
+    val paramIsland = pv2.optJSONObject("param_island") ?: return jsonParam
+    paramIsland.put("expandedTime", expandedTimeSecs.coerceAtLeast(1))
+    json.toString()
+} catch (_: Exception) {
+    jsonParam
+}
+
+fun injectBigIslandTimerInfo(
+    jsonParam: String,
+    timerWhen: Long,
+    timerSystemCurrent: Long,
+    showHighlightColor: Boolean = false,
+): String = try {
+    val json = org.json.JSONObject(jsonParam)
+    val pv2 = json.optJSONObject("param_v2") ?: return jsonParam
+    val paramIsland = pv2.optJSONObject("param_island") ?: return jsonParam
+    val bigArea = paramIsland.optJSONObject("bigIslandArea") ?: return jsonParam
+    val timerInfo = org.json.JSONObject().apply {
+        put("timerType", 1)
+        put("timerWhen", timerWhen)
+        put("timerSystemCurrent", timerSystemCurrent)
+    }
+    val sameWidthDigitInfo = org.json.JSONObject().apply {
+        put("timerInfo", timerInfo)
+        if (showHighlightColor) put("showHighlightColor", true)
+    }
+    bigArea.remove("imageTextInfoRight")
+    bigArea.put("sameWidthDigitInfo", sameWidthDigitInfo)
+    json.toString()
+} catch (_: Exception) {
+    jsonParam
+}
+
+fun injectCallChatInfo(
+    jsonParam: String,
+    picProfileKey: String,
+    title: String,
+    content: String,
+    timerWhen: Long?,
+    timerSystemCurrent: Long?,
+    appIconPkg: String? = null,
+): String = try {
+    val json = org.json.JSONObject(jsonParam)
+    val pv2 = json.optJSONObject("param_v2") ?: return jsonParam
+    val chatInfo = org.json.JSONObject().apply {
+        put("picProfile", picProfileKey)
+        if (!appIconPkg.isNullOrBlank()) {
+            put("appIconPkg", appIconPkg)
+        }
+        put("title", title)
+        // HyperOS ModuleImageTextImViewHolder hides the chronometer whenever chatInfo.content is non-empty.
+        // Leave content empty when a real chronometer is active (both OS3 and OS4 allow empty content with timerType != 0).
+        if (timerWhen != null) {
+            put("content", "")
+            put(
+                "timerInfo",
+                org.json.JSONObject().apply {
+                    put("timerType", 1)
+                    put("timerWhen", timerWhen)
+                    put("timerSystemCurrent", timerSystemCurrent ?: System.currentTimeMillis())
+                },
+            )
+        } else {
+            put("content", content)
+        }
+    }
+    pv2.remove("iconTextInfo")
+    pv2.put("chatInfo", chatInfo)
+    json.toString()
+} catch (_: Exception) {
+    jsonParam
 }
 
 fun injectImChatInfo(

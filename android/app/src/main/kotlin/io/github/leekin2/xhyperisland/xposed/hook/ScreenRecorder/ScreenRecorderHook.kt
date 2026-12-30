@@ -7,6 +7,7 @@ import android.app.Application
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.media.MediaCodec
@@ -49,6 +50,13 @@ object ScreenRecorderHook : BaseHook() {
     /** The recorder's own switch "show the island in the video"; older recorders do not have it. */
     private const val RECORDER_PREF_SHOW_IN_VIDEO = "miui.screenrecorder.record_island"
 
+    /**
+     * Newer Chinese ROMs announce with this System UI meta-data that the recorder may post its own
+     * island. It then skips the notification we build ours from, so we hide the announcement.
+     */
+    private const val META_XIAOMI_RECORDER_ISLAND = "miui.systemui.support_screen_recorder_island"
+    private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+
     private val hookedTileClasses = ConcurrentHashMap.newKeySet<Class<*>>()
     private val hookedRecorderServiceClasses = ConcurrentHashMap.newKeySet<Class<*>>()
     private val hookedRecorderValidationMethods = ConcurrentHashMap.newKeySet<Method>()
@@ -72,11 +80,36 @@ object ScreenRecorderHook : BaseHook() {
     override fun onInit(module: XposedModule, param: PackageLoadedParam) {
         if (param.packageName != ScreenRecorderContract.TARGET_PACKAGE) return
         log(module) { "init: screen recorder hook loaded" }
+        hookXiaomiIslandSupport(module)
         hookVideoEncoderSyncFrame(module)
         hookMediaMuxerOutput(module)
         hookMediaMuxerLifecycle(module)
         hookOverlayWindowCreation(module)
         hookApplicationAttach(module, param.defaultClassLoader)
+    }
+
+    private fun hookXiaomiIslandSupport(module: XposedModule) {
+        val getApplicationInfo = runCatching {
+            Class.forName("android.app.ApplicationPackageManager").getDeclaredMethod(
+                "getApplicationInfo",
+                String::class.java,
+                Integer.TYPE,
+            ).apply { isAccessible = true }
+        }.getOrElse {
+            logWarn(module, "init: getApplicationInfo not found: ${it.brief()}")
+            return
+        }
+        module.safeHook("ScreenRecorderHook", getApplicationInfo).intercept { chain ->
+            val result = chain.proceed()
+            if (chain.args.firstOrNull() != SYSTEM_UI_PACKAGE) return@intercept result
+            val info = result as? ApplicationInfo ?: return@intercept result
+            val metaData = info.metaData ?: return@intercept result
+            if (!metaData.containsKey(META_XIAOMI_RECORDER_ISLAND)) return@intercept result
+            log(module) { "init: Xiaomi's own recorder island is available, using ours" }
+            ApplicationInfo(info).apply {
+                this.metaData = Bundle(metaData).apply { remove(META_XIAOMI_RECORDER_ISLAND) }
+            }
+        }
     }
 
     private fun hookApplicationAttach(module: XposedModule, classLoader: ClassLoader) {
@@ -479,6 +512,15 @@ object ScreenRecorderHook : BaseHook() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val mergedExtras = originalExtras.apply {
+            // setExtras() wins over the builder's own title and text, so replace the originals here too.
+            putCharSequence(
+                Notification.EXTRA_TITLE,
+                if (isPaused) text.notificationPausedTitle else text.notificationRecordingTitle,
+            )
+            putCharSequence(
+                Notification.EXTRA_TEXT,
+                if (isPaused) text.notificationPausedText else text.notificationRecordingText,
+            )
             putAll(
                 buildFocusExtras(
                     context = context,
@@ -876,20 +918,32 @@ object ScreenRecorderHook : BaseHook() {
                     })
                 })
             })
-            put("animTextInfo", JSONObject().apply {
-                put("timerInfo", timerInfo)
-                put("animIconInfo", JSONObject().apply {
+            if (usesScreenRecorderIcon()) {
+                // The moving wave belongs to the voice recorder look; animTextInfo takes no picture of ours.
+                put("highlightInfo", JSONObject().apply {
                     put("type", 1)
-                    put("src", "voiceWaveBig")
-                    put("number", 0)
-                    put("loop", true)
-                    put("autoplay", true)
+                    put("timerInfo", timerInfo)
+                    // Must not be missing (the card would fail on null); real text gets cut off next to the time.
+                    put("content", "")
+                    put("picFunction", tickerKey)
+                    put("picFunctionDark", tickerKey)
                 })
-                put("picInfo", JSONObject().apply {
-                    put("type", 1)
-                    put("pic", tickerKey)
+            } else {
+                put("animTextInfo", JSONObject().apply {
+                    put("timerInfo", timerInfo)
+                    put("animIconInfo", JSONObject().apply {
+                        put("type", 1)
+                        put("src", "voiceWaveBig")
+                        put("number", 0)
+                        put("loop", true)
+                        put("autoplay", true)
+                    })
+                    put("picInfo", JSONObject().apply {
+                        put("type", 1)
+                        put("pic", tickerKey)
+                    })
                 })
-            })
+            }
             put("actions", JSONArray().apply {
                 put(JSONObject().apply {
                     put("actionIntentType", 0)
@@ -956,8 +1010,11 @@ object ScreenRecorderHook : BaseHook() {
     private fun isShownInVideo(context: Context): Boolean =
         runCatching { recorderPreferences(context).getBoolean(RECORDER_PREF_SHOW_IN_VIDEO, true) }.getOrDefault(true)
 
+    private fun usesScreenRecorderIcon(): Boolean =
+        ConfigManager.getString(PREF_ICON_STYLE, ICON_STYLE_SCREEN_RECORDER) == ICON_STYLE_SCREEN_RECORDER
+
     private fun screenRecorderTickerIconResource(): Int =
-        if (ConfigManager.getString(PREF_ICON_STYLE, "voice_recorder") == ICON_STYLE_SCREEN_RECORDER) {
+        if (usesScreenRecorderIcon()) {
             R.drawable.ic_focus_ticker_screen_recorder
         } else {
             R.drawable.ic_focus_ticker_recorder

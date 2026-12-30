@@ -114,4 +114,72 @@ class ConfigBackupPreviewTest {
             ),
         )
     }
+
+    @Test
+    fun quickRepliesBackupValidatesSanitizesAndRejectsBrokenEntries() {
+        val parsed = ConfigBackupService.parseBackup(
+            """{"version":2,"settings":{"pref_island_quick_replies":true,"pref_island_quick_replies_items":"[\"  Tamam\\n\", \"\", \"Yoldayım\", \"Sonra ararım\", \"Fazla\"]"}}""",
+        )
+        assertEquals(true, parsed.values["pref_island_quick_replies"])
+        assertEquals(
+            """["Tamam","Yoldayım","Sonra ararım"]""",
+            parsed.values["pref_island_quick_replies_items"],
+        )
+        assertEquals(0, parsed.skipped)
+
+        val broken = ConfigBackupService.parseBackup(
+            """{"version":2,"settings":{"pref_island_quick_replies":"yes","pref_island_quick_replies_items":"not-json","pref_debug_log":true}}""",
+        )
+        assertEquals(2, broken.skipped)
+        assertEquals(false, broken.values.containsKey("pref_island_quick_replies"))
+        assertEquals(false, broken.values.containsKey("pref_island_quick_replies_items"))
+    }
+
+    @Test
+    fun release10BackupAndLegacyHyperIslandBackupParseCleanly() {
+        val backup10 = """
+            {
+              "version": 2,
+              "appVersion": "1.0",
+              "settings": {
+                "pref_config_app_version": "1.0",
+                "pref_config_schema_version": 2,
+                "pref_generic_whitelist": "com.whatsapp,org.telegram.messenger",
+                "pref_app_config_com.whatsapp": "{\"notification\":{\"enabled\":true}}",
+                "pref_island_reply_enabled": true,
+                "pref_island_otp_enabled": true,
+                "pref_island_quick_replies": true,
+                "pref_island_quick_replies_items": "[\"Tamam\",\"Yoldayım\"]",
+                "pref_island_behavior_style": "default",
+                "pref_theme_mode": "dark",
+                "pref_app_language": "tr"
+              }
+            }
+        """.trimIndent()
+        val parsed10 = ConfigBackupService.parseBackup(backup10)
+        assertEquals(2, parsed10.version)
+        assertEquals(0, parsed10.skipped)
+        assertEquals("1.0", parsed10.values["pref_config_app_version"])
+        assertEquals("com.whatsapp,org.telegram.messenger", parsed10.values["pref_generic_whitelist"])
+        assertEquals(true, parsed10.values["pref_island_reply_enabled"])
+        assertEquals("tr", parsed10.values["pref_app_language"])
+        assertEquals(9, ConfigBackupService.changedSettingCount(parsed10.values, emptyMap()))
+
+        val legacyHyperIsland = """
+            {
+              "version": 1,
+              "appVersion": "3.3.7",
+              "settings": {
+                "pref_generic_whitelist": "org.telegram.messenger",
+                "pref_channels_org.telegram.messenger": "messages",
+                "pref_debug_log": false
+              }
+            }
+        """.trimIndent()
+        val parsedLegacy = ConfigBackupService.parseBackup(legacyHyperIsland)
+        assertEquals(1, parsedLegacy.version)
+        assertEquals(0, parsedLegacy.skipped)
+        assertEquals("org.telegram.messenger", parsedLegacy.values["pref_generic_whitelist"])
+        assertEquals("messages", parsedLegacy.values["pref_channels_org.telegram.messenger"])
+    }
 }

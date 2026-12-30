@@ -10,8 +10,10 @@ import io.github.leekin2.xhyperisland.xposed.ConfigManager
 import io.github.leekin2.xhyperisland.xposed.log
 import io.github.leekin2.xhyperisland.xposed.hook.ActiveIslandDismissHook
 import io.github.leekin2.xhyperisland.xposed.hook.BaseHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HotspotIslandHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.GenericProgressHook
 import io.github.leekin2.xhyperisland.xposed.islanddispatch.definition.IslandDispatchContract
+import io.github.leekin2.xhyperisland.xposed.message.IslandTime
 import io.github.leekin2.xhyperisland.xposed.utils.HookUtils
 import io.github.leekin2.xhyperisland.xposed.utils.SafeHandler
 import io.github.leekin2.xhyperisland.xposed.utils.brief
@@ -35,9 +37,12 @@ object IslandSwipeActionHook : BaseHook() {
     private const val EXPANDED_ACTION_PREF = "pref_expanded_collapse_action"
     private const val BIG_ACTION_PREF = "pref_big_island_collapse_action"
     private const val IGNORE_ONGOING_PREF = "pref_island_swipe_ignore_ongoing"
+    private const val SYSTEM_UI_PKG = "com.android.systemui"
+    private const val EXTRA_OWNER = "hyperisland.owner"
+    private const val OWNER_MARKER = "io.github.leekin2.xhyperisland"
     private const val COMPLETION_TIMEOUT_MS = 1500L
 
-    private val mainHandler = SafeHandler(TAG)
+    private val mainHandler by lazy { SafeHandler(TAG) }
     private val hookedWindowClassLoaders = ConcurrentHashMap.newKeySet<Int>()
     private val hookedCoordinatorClassLoaders = ConcurrentHashMap.newKeySet<Int>()
     private val pendingExpandedByCoordinator = Collections.synchronizedMap(WeakHashMap<Any, Target>())
@@ -72,20 +77,22 @@ object IslandSwipeActionHook : BaseHook() {
                 .forEach { method ->
                     module.profiledHook("IslandSwipeActionHook", method).intercept { chain ->
                         val reason = chain.args.getOrNull(0) as? String
-                        val action = expandedAction()
-                        val view = if (reason == "swipe up" && action != ACTION_NONE) {
+                        val configuredAction = expandedAction()
+                        val view = if (reason == "swipe up") {
                             invokeNoArg(chain.thisObject, "getCurrentExpandedState")
                         } else {
                             null
                         }
-                        val target = view?.let { targetFromView(it, action) }
-                        val coordinator = view?.let {
-                            invokeNoArg(it, "getDynamicIslandEventCoordinator")
+                        val target = view?.let { targetFromView(it, configuredAction) }
+                        val coordinator = if (target != null) {
+                            invokeNoArg(view, "getDynamicIslandEventCoordinator")
+                        } else {
+                            null
                         }
                         if (target != null && coordinator != null) {
                             pendingExpandedByCoordinator[coordinator] = target
                             scheduleExpandedFallback(coordinator, target)
-                            diag { "expanded swipe captured key=${target.key} action=$action" }
+                            diag { "expanded swipe captured key=${target.key} action=${target.action}" }
                         }
                         val result = chain.proceed()
                         if (view != null && coordinator != null &&
@@ -118,18 +125,18 @@ object IslandSwipeActionHook : BaseHook() {
                 .forEach { method ->
                     module.profiledHook("IslandSwipeActionHook", method).intercept { chain ->
                         val eventName = chain.args.getOrNull(0)?.javaClass?.simpleName
-                        val action = bigAction()
+                        val configuredAction = bigAction()
                         var targetView: Any? = null
                         var target: Target? = null
-                        if (action != ACTION_NONE && (eventName == "SwipeLeft" || eventName == "SwipeRight")) {
+                        if (eventName == "SwipeLeft" || eventName == "SwipeRight") {
                             val handler = invokeNoArg(chain.thisObject, "getBigIslandStateHandler")
                             targetView = handler?.let { invokeNoArg(it, "getCurrent") }
-                            target = targetView?.let { targetFromView(it, action) }
+                            target = targetView?.let { targetFromView(it, configuredAction) }
                         }
                         if (targetView != null && target != null) {
                             pendingBigByView[targetView] = target
                             scheduleBigExpiry(targetView, target)
-                            diag { "big swipe captured key=${target.key} action=$action event=$eventName" }
+                            diag { "big swipe captured key=${target.key} action=${target.action} event=$eventName" }
                         }
                         chain.proceed()
                     }
@@ -184,31 +191,74 @@ object IslandSwipeActionHook : BaseHook() {
         }, COMPLETION_TIMEOUT_MS)
     }
 
-    private fun targetFromView(view: Any, action: String): Target? {
+    private fun targetFromView(view: Any, configuredAction: String): Target? {
         val data = invokeNoArg(view, "getCurrentIslandData") ?: return null
         val extras = invokeNoArg(data, "getExtras") as? Bundle
         val sbn = extras?.getParcelable("miui.sbn", StatusBarNotification::class.java)
-        if (sbn != null && shouldIgnore(sbn)) return null
+        val keepUntilRead = isKeepUntilRead(sbn, extras)
+        val ownHotspot = isOwnHotspotIsland(sbn)
+        val effectiveAction = resolveEffectiveSwipeAction(configuredAction, keepUntilRead, ownHotspot)
+        if (effectiveAction == ACTION_NONE) return null
+        if (sbn != null && shouldIgnore(sbn, ownHotspot)) return null
         val key = (invokeNoArg(data, "getKey") as? String)
             ?: (invokeNoArg(view, "getIslandKey") as? String)
             ?: sbn?.key
             ?: return null
-        return Target(key, sbn, action, sourceKey(sbn)?.let(GenericProgressHook::seen))
+        return Target(
+            key = key,
+            sbn = sbn,
+            action = effectiveAction,
+            source = sourceKey(sbn)?.let(GenericProgressHook::seen),
+            keepUntilRead = keepUntilRead,
+            ownHotspot = ownHotspot,
+        )
     }
+
+    internal fun resolveEffectiveSwipeAction(
+        configuredAction: String,
+        keepUntilRead: Boolean,
+        isOwnHotspot: Boolean = false,
+    ): String =
+        if (configuredAction != ACTION_NONE) configuredAction
+        else if (keepUntilRead || isOwnHotspot) ACTION_HIDE_ISLAND
+        else ACTION_NONE
+
+    internal fun isOwnHotspotIsland(packageName: String?, notifId: Int, owner: String?): Boolean =
+        packageName == SYSTEM_UI_PKG &&
+            notifId == HotspotIslandHook.NOTIF_ID &&
+            owner == OWNER_MARKER
+
+    private fun isOwnHotspotIsland(sbn: StatusBarNotification?): Boolean =
+        sbn != null && isOwnHotspotIsland(
+            packageName = sbn.packageName,
+            notifId = sbn.id,
+            owner = sbn.notification?.extras?.getString(EXTRA_OWNER),
+        )
+
+    private fun isKeepUntilRead(sbn: StatusBarNotification?, dataExtras: Bundle?): Boolean =
+        sbn?.notification?.extras?.getBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, false) == true ||
+            dataExtras?.getBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, false) == true
 
     /** Our islands stand in for an app's notification, and that is the one the user wants to clear. */
     private fun sourceKey(sbn: StatusBarNotification?): String? = when {
         sbn == null -> null
-        sbn.packageName != "com.android.systemui" -> sbn.key
+        sbn.packageName != SYSTEM_UI_PKG -> sbn.key
         else -> sbn.notification?.extras?.getString(IslandDispatchContract.EXTRA_SOURCE_KEY)
     }
 
-    private fun shouldIgnore(sbn: StatusBarNotification): Boolean {
+    internal fun shouldIgnoreOngoing(
+        ignoreOngoingPref: Boolean,
+        ongoing: Boolean,
+        updatable: Boolean,
+        isOwnHotspot: Boolean = false,
+    ): Boolean = !isOwnHotspot && ignoreOngoingPref && (ongoing || updatable)
+
+    private fun shouldIgnore(sbn: StatusBarNotification, ownHotspot: Boolean = isOwnHotspotIsland(sbn)): Boolean {
         val notification = sbn.notification
-        if (!ConfigManager.getBoolean(IGNORE_ONGOING_PREF, true)) return false
+        val ignorePref = ConfigManager.getBoolean(IGNORE_ONGOING_PREF, true)
         val ongoing = notification.flags and Notification.FLAG_ONGOING_EVENT != 0
         val updatable = hasUpdatableFocusParam(notification.extras)
-        if (ongoing || updatable) {
+        if (shouldIgnoreOngoing(ignorePref, ongoing, updatable, ownHotspot)) {
             diag { "ignored persistent key=${sbn.key} ongoing=$ongoing updatable=$updatable" }
             return true
         }
@@ -227,6 +277,12 @@ object IslandSwipeActionHook : BaseHook() {
     }
 
     private fun execute(target: Target, source: String) {
+        if (target.ownHotspot) {
+            ActiveIslandDismissHook.dismiss(target.key)
+            HotspotIslandHook.onUserDismissed()
+            diag { "executed hotspot dismiss key=${target.key} action=${target.action} source=$source" }
+            return
+        }
         when (target.action) {
             ACTION_CANCEL_NOTIFICATION -> {
                 val sbn = target.sbn
@@ -237,7 +293,14 @@ object IslandSwipeActionHook : BaseHook() {
                 val cleared = target.source?.let(GenericProgressHook::clear) == true
                 if (!cancelNotification(sbn) && !cleared) return
             }
-            ACTION_HIDE_ISLAND -> ActiveIslandDismissHook.dismiss(target.key)
+            ACTION_HIDE_ISLAND -> {
+                ActiveIslandDismissHook.dismiss(target.key)
+                if (target.keepUntilRead) {
+                    sourceKey(target.sbn)?.let { srcKey ->
+                        GenericProgressHook.onKeepUntilReadIslandDismissed(srcKey, target.sbn?.id)
+                    }
+                }
+            }
         }
         diag { "executed key=${target.key} action=${target.action} source=$source" }
     }
@@ -284,7 +347,7 @@ object IslandSwipeActionHook : BaseHook() {
     private fun bigAction(): String = when (
         val value = ConfigManager.getString(BIG_ACTION_PREF, ACTION_NONE)
     ) {
-        ACTION_CANCEL_NOTIFICATION -> value
+        ACTION_CANCEL_NOTIFICATION, ACTION_HIDE_ISLAND -> value
         else -> ACTION_NONE
     }
 
@@ -310,5 +373,7 @@ object IslandSwipeActionHook : BaseHook() {
         val sbn: StatusBarNotification?,
         val action: String,
         val source: GenericProgressHook.Seen? = null,
+        val keepUntilRead: Boolean = false,
+        val ownHotspot: Boolean = false,
     )
 }

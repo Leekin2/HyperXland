@@ -12,12 +12,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.leekin2.xhyperisland.compose.theme.isDarkTheme
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Next
@@ -135,7 +137,7 @@ internal fun SettingsTileActionWithArrow(
                 } else {
                     MiuixTheme.colorScheme.disabledOnSecondaryVariant
                 },
-                maxLines = 1,
+                maxLines = tileTextLines(),
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -155,3 +157,66 @@ internal fun SettingsTileActionWithArrow(
 private val TILE_SIZE = 30.dp
 private val TILE_ICON_SIZE = 18.dp
 private val TileShape = RoundedCornerShape(9.dp)
+
+/** Single-row settings entry with a colored icon, short summary, direct switch, and tap-to-open detail. */
+@Composable
+internal fun SettingsTileSwitchRow(
+    title: String,
+    icon: ImageVector,
+    tone: SettingsTileTone,
+    summary: String? = null,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
+    BasicComponent(
+        startAction = {
+            SettingsIconTile(
+                icon = icon,
+                tone = tone,
+                modifier = Modifier.padding(end = 14.dp),
+            )
+        },
+        endActions = {
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onCheckedChange,
+            )
+        },
+        insideMargin = SettingsItemMargin,
+        enabled = enabled,
+        onClick = onClick,
+    ) {
+        Text(
+            text = title,
+            fontSize = MiuixTheme.textStyles.headline1.fontSize,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) {
+                MiuixTheme.colorScheme.onSurface
+            } else {
+                MiuixTheme.colorScheme.disabledOnSurface
+            },
+            maxLines = tileTextLines(),
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!summary.isNullOrBlank()) {
+            Text(
+                text = summary,
+                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                color = if (enabled) {
+                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                } else {
+                    MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                },
+                maxLines = tileTextLines(),
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** One tidy line at normal text sizes; with large system text a second line instead of a cut. */
+@Composable
+private fun tileTextLines(): Int = if (LocalDensity.current.fontScale > 1.15f) 2 else 1

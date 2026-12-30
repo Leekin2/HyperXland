@@ -47,6 +47,7 @@ internal fun LockscreenNegativePage(
     val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
     val defaultTitle = stringResource(R.string.lockscreen_widgets)
     val enabled = rememberBooleanPreference(
         prefs,
@@ -75,6 +76,7 @@ internal fun LockscreenNegativePage(
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = RESTART_SCOPE_SYSTEM_UI,
+        restartDialogState = actions.restartDialogVisible,
     ) {
         item {
             SectionTitle(stringResource(R.string.config))
@@ -88,7 +90,7 @@ internal fun LockscreenNegativePage(
                     if (actions.request(value, listOf(PKG_SYSTEM_UI), scopeFailed)) {
                         enabled.value = value
                         prefs.putBoolean(KEY_LOCKSCREEN_NEGATIVE_PAGE_ENABLED, value)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 PreferenceDropdownWithSummary(
@@ -108,7 +110,7 @@ internal fun LockscreenNegativePage(
                     else LOCKSCREEN_PAGE_MODE_DEVICE_CENTER
                     mode.value = selected
                     prefs.putString(KEY_LOCKSCREEN_NEGATIVE_PAGE_MODE, selected)
-                    actions.show(restartRequired)
+                    actions.showRestart(restartRequired, restartAction)
                 }
                 AnimatedVisibility(
                     visible = enabled.value && widgetMode,

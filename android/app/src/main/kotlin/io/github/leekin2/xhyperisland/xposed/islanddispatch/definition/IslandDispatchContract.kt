@@ -19,8 +19,8 @@ object IslandDispatchContract {
     const val NOTIF_ID = 0x48594944
 
     const val CHANNEL_ID = "xhyperisland_dispatcher"
-    const val CHANNEL_NAME = "xHyperIsland"
+    const val CHANNEL_NAME = "HyperXland"
     const val SILENT_CHANNEL_ID = "xhyperisland_dispatcher_silent"
-    const val SILENT_CHANNEL_NAME = "xHyperIsland (silent)"
+    const val SILENT_CHANNEL_NAME = "HyperXland (silent)"
     const val TAG = "HyperIsland[Dispatcher]"
 }

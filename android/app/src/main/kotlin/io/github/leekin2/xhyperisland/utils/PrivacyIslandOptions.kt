@@ -85,6 +85,23 @@ internal data class PrivacyIslandOptions(
         return textFor(PrivacyIslandSide.LEFT) to textFor(PrivacyIslandSide.RIGHT)
     }
 
+    /**
+     * HyperOS lets a text run right up to the front camera. Short texts get some air on the side that
+     * faces it; a long one is already shortened by the system and needs all the room it has.
+     */
+    fun withCameraGap(texts: Pair<String, String>): Pair<String, String> {
+        fun needsGap(text: String) = text.isNotBlank() && text.length <= CAMERA_GAP_MAX_LENGTH && !startsRtl(text)
+        val left = texts.first.let { if (needsGap(it)) it + CAMERA_GAP else it }
+        val right = texts.second.let { if (needsGap(it)) CAMERA_GAP + it else it }
+        return left to right
+    }
+
+    private fun startsRtl(text: String): Boolean {
+        val direction = text.firstOrNull(Char::isLetter)?.let(Character::getDirectionality) ?: return false
+        return direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT ||
+            direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+    }
+
     fun hasExpandedContent(texts: Pair<String, String>): Boolean =
         iconSide != PrivacyIslandSide.HIDDEN || texts.first.isNotBlank() || texts.second.isNotBlank()
 
@@ -120,6 +137,9 @@ internal data class PrivacyIslandOptions(
         const val KEY = "pref_keep_island_privacy_options"
         const val DEFAULT_DISPLAY_SECONDS = 3
         val DISPLAY_SECONDS_RANGE = 2..10
+        /** No-break spaces, which line breaking and Java trimming leave alone. */
+        internal const val CAMERA_GAP = "\u00A0\u00A0\u00A0"
+        private const val CAMERA_GAP_MAX_LENGTH = 12
 
         fun decode(raw: String): PrivacyIslandOptions {
             if (raw.isBlank()) return PrivacyIslandOptions()

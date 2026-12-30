@@ -2,24 +2,27 @@ package io.github.leekin2.xhyperisland.compose.page.home
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,11 +32,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -47,11 +54,17 @@ import io.github.leekin2.xhyperisland.compose.component.AppCard
 import io.github.leekin2.xhyperisland.compose.component.AppDialog
 import io.github.leekin2.xhyperisland.compose.component.AppTextField
 import io.github.leekin2.xhyperisland.compose.component.CollapsingPage
+import io.github.leekin2.xhyperisland.compose.component.LimitedFontScale
 import io.github.leekin2.xhyperisland.compose.component.PreferenceSwitch
 import io.github.leekin2.xhyperisland.compose.component.RestartScopeDialog
-import io.github.leekin2.xhyperisland.compose.component.SettingsActionWithArrow
 import io.github.leekin2.xhyperisland.compose.component.SettingsItemMargin
 import io.github.leekin2.xhyperisland.compose.component.imageVector
+import io.github.leekin2.xhyperisland.compose.data.FlutterPrefsRepository
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.ALL_LOOK_WATCHED_KEYS
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.IslandLook
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.KEY_OWN_LOOK
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.look
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.lookShortLabel
 import io.github.leekin2.xhyperisland.compose.service.TestNotificationService
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -64,6 +77,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun HomePage(
+    prefs: FlutterPrefsRepository,
     state: HomeOverviewState,
     isActive: Boolean,
     onOpenApps: () -> Unit,
@@ -73,7 +87,18 @@ internal fun HomePage(
     val context = LocalContext.current
     var showCustomTest by remember { mutableStateOf(false) }
     var showRestartDialog by remember { mutableStateOf(false) }
+    var showCustomTimeoutDialog by remember { mutableStateOf(false) }
     var restartPreselected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var currentLook by remember(prefs) { mutableStateOf(prefs.look(context)) }
+
+    DisposableEffect(prefs) {
+        val stop = prefs.addChangeListener { key ->
+            if (key == KEY_OWN_LOOK || key in ALL_LOOK_WATCHED_KEYS) {
+                currentLook = prefs.look(context)
+            }
+        }
+        onDispose(stop)
+    }
 
     val decision = remember(
         state.status,
@@ -96,7 +121,6 @@ internal fun HomePage(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    // Also when the user comes back: after a restart of System UI the page must not keep asking for it.
     LaunchedEffect(isActive, lifecycleOwner) {
         if (isActive) lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) { state.refresh(context) }
     }
@@ -104,15 +128,38 @@ internal fun HomePage(
         if (state.whitelistRevision > 0) state.refreshApps(context)
     }
 
+    val lookLabel = lookShortLabel(currentLook)
+
     CollapsingPage(
         title = stringResource(R.string.app_name),
+        navigationIcon = {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher),
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(start = 16.dp)
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+        },
+        actions = {
+            HomeStatusPill(
+                kind = decision.kind,
+                modifier = Modifier.padding(end = 14.dp),
+            )
+        },
         horizontalContentPadding = 14.dp,
-        topContentPadding = 8.dp,
+        topContentPadding = 4.dp,
         bottomContentPadding = 24.dp,
     ) {
         item(key = "stage") {
             HomeStageCard(
                 decision = decision,
+                look = currentLook,
+                lookLabel = lookLabel,
+                appsPreview = state.appsPreview,
+                appIcons = state.appIcons,
+                onOpenApps = onOpenApps,
                 onSendTest = { TestNotificationService.sendDefault(context) },
                 onCustomTest = { showCustomTest = true },
                 modifier = Modifier.animateItem(),
@@ -142,36 +189,35 @@ internal fun HomePage(
                 )
             }
         }
-        item(key = "apps") {
-            HomeAppsCard(
-                preview = state.appsPreview,
-                icons = state.appIcons,
-                onClick = onOpenApps,
-                modifier = Modifier.animateItem(),
-            )
-        }
         item(key = "quick_switches") {
             HomeQuickSwitchesCard(
                 islandReplyEnabled = state.islandReplyEnabled,
                 onIslandReplyChange = state::updateIslandReply,
                 copyCodeEnabled = state.copyCodeEnabled,
                 onCopyCodeChange = state::updateCopyCode,
-                downloadsVisible = isDownloadsRowVisible(state.downloadsInstalled),
-                downloadsEnabled = state.downloadsEnabled,
-                onDownloadsChange = state::updateDownloads,
+                keepUntilReadEnabled = state.keepUntilReadEnabled,
+                onKeepUntilReadChange = state::updateKeepUntilRead,
+                recentMessagesEnabled = state.recentMessagesEnabled,
+                onRecentMessagesChange = state::updateRecentMessages,
+                timeoutSecs = state.defaultTimeoutSecs,
+                onSelectTimeoutSeconds = state::updateTimeoutSeconds,
+                onOpenCustomTimeout = { showCustomTimeoutDialog = true },
+                lookLabel = lookLabel,
+                onOpenAppearance = onOpenAppearance,
                 modifier = Modifier.animateItem(),
             )
         }
-        item(key = "appearance") {
-            AppCard(modifier = Modifier.fillMaxWidth().animateItem()) {
-                SettingsActionWithArrow(
-                    title = stringResource(R.string.home_appearance),
-                    onClick = onOpenAppearance,
-                )
-            }
-        }
     }
 
+    CustomTimeoutDialog(
+        show = showCustomTimeoutDialog,
+        currentSeconds = state.defaultTimeoutSecs,
+        onDismiss = { showCustomTimeoutDialog = false },
+        onSave = { seconds ->
+            state.updateTimeoutSeconds(seconds)
+            showCustomTimeoutDialog = false
+        },
+    )
     CustomTestDialog(
         show = showCustomTest,
         enabled = state.status?.active == true,
@@ -266,93 +312,20 @@ private fun HomeAlertCard(
 }
 
 @Composable
-private fun HomeAppsCard(
-    preview: HomeAppsPreview,
-    icons: Map<String, ImageBitmap?>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val hasApps = preview.count > 0
-    val title = stringResource(if (hasApps) R.string.home_apps_title else R.string.home_apps_empty_title)
-    val summary = if (hasApps) {
-        pluralStringResource(R.plurals.home_apps_count, preview.count, preview.count)
-    } else {
-        stringResource(R.string.home_apps_empty_summary)
-    }
-
-    AppCard(modifier = modifier.fillMaxWidth()) {
-        BasicComponent(
-            title = title,
-            summary = summary,
-            endActions = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (hasApps && preview.previewPackages.isNotEmpty()) {
-                        StackedAppIcons(
-                            packages = preview.previewPackages,
-                            icons = icons,
-                        )
-                    }
-                    Icon(
-                        imageVector = MiuixIcons.Symbol.Next.imageVector,
-                        contentDescription = null,
-                        modifier = Modifier.size(width = 10.dp, height = 16.dp),
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                    )
-                }
-            },
-            insideMargin = SettingsItemMargin,
-            onClick = onClick,
-        )
-    }
-}
-
-@Composable
-private fun StackedAppIcons(
-    packages: List<String>,
-    icons: Map<String, ImageBitmap?>,
-) {
-    val borderColor = MiuixTheme.colorScheme.surfaceContainer
-    val placeholderColor = MiuixTheme.colorScheme.secondaryContainer
-    val iconShape = RoundedCornerShape(11.dp)
-    Row(
-        horizontalArrangement = Arrangement.spacedBy((-8).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        packages.forEach { pkg ->
-            val bitmap = icons[pkg]
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .border(2.dp, borderColor, iconShape)
-                    .padding(2.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(placeholderColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun HomeQuickSwitchesCard(
     islandReplyEnabled: Boolean,
     onIslandReplyChange: (Boolean) -> Unit,
     copyCodeEnabled: Boolean,
     onCopyCodeChange: (Boolean) -> Unit,
-    downloadsVisible: Boolean,
-    downloadsEnabled: Boolean,
-    onDownloadsChange: (Boolean) -> Unit,
+    keepUntilReadEnabled: Boolean,
+    onKeepUntilReadChange: (Boolean) -> Unit,
+    recentMessagesEnabled: Boolean,
+    onRecentMessagesChange: (Boolean) -> Unit,
+    timeoutSecs: Long,
+    onSelectTimeoutSeconds: (Long) -> Unit,
+    onOpenCustomTimeout: () -> Unit,
+    lookLabel: String,
+    onOpenAppearance: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AppCard(modifier = modifier.fillMaxWidth()) {
@@ -370,14 +343,224 @@ private fun HomeQuickSwitchesCard(
             checked = copyCodeEnabled,
             onCheckedChange = onCopyCodeChange,
         )
-        if (downloadsVisible) {
-            PreferenceSwitch(
-                title = stringResource(R.string.home_downloads_title),
-                summary = stringResource(R.string.home_downloads_summary),
-                icon = null,
-                checked = downloadsEnabled,
-                onCheckedChange = onDownloadsChange,
+        PreferenceSwitch(
+            title = stringResource(R.string.keep_until_read),
+            summary = stringResource(R.string.keep_until_read_summary),
+            icon = null,
+            checked = keepUntilReadEnabled,
+            onCheckedChange = onKeepUntilReadChange,
+        )
+        PreferenceSwitch(
+            title = stringResource(R.string.recent_messages),
+            summary = stringResource(R.string.recent_messages_summary),
+            icon = null,
+            checked = recentMessagesEnabled,
+            onCheckedChange = onRecentMessagesChange,
+        )
+        HomeTimeoutRow(
+            timeoutSecs = timeoutSecs,
+            keepUntilRead = keepUntilReadEnabled,
+            onSelectSeconds = onSelectTimeoutSeconds,
+            onOpenCustom = onOpenCustomTimeout,
+        )
+        BasicComponent(
+            title = stringResource(R.string.home_appearance),
+            endActions = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = lookLabel,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Next.imageVector,
+                        contentDescription = null,
+                        modifier = Modifier.size(width = 10.dp, height = 16.dp),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    )
+                }
+            },
+            insideMargin = SettingsItemMargin,
+            onClick = onOpenAppearance,
+        )
+    }
+}
+
+@Composable
+private fun HomeTimeoutRow(
+    timeoutSecs: Long,
+    keepUntilRead: Boolean,
+    onSelectSeconds: (Long) -> Unit,
+    onOpenCustom: () -> Unit,
+) {
+    val activeSlot = resolveHomeTimeoutSlot(timeoutSecs, keepUntilRead)
+    val customLabel = if (isCustomHomeTimeout(timeoutSecs)) {
+        stringResource(R.string.seconds_value, timeoutSecs)
+    } else {
+        stringResource(R.string.message_stay_custom)
+    }
+    val fontScale = LocalDensity.current.fontScale
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(SettingsItemMargin),
+    ) {
+        val stackVertically = maxWidth < 340.dp || fontScale >= 1.25f
+        val pills: @Composable (Boolean) -> Unit = { fillWidth ->
+            HomeTimeoutPills(
+                activeSlot = activeSlot,
+                customLabel = customLabel,
+                fillWidth = fillWidth,
+                onSelect5 = { onSelectSeconds(5L) },
+                onSelect10 = { onSelectSeconds(10L) },
+                onSelectCustom = onOpenCustom,
             )
+        }
+        if (stackVertically) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.home_duration_title),
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                pills(true)
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.home_duration_title),
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                pills(false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTimeoutPills(
+    activeSlot: HomeTimeoutSlot,
+    customLabel: String,
+    fillWidth: Boolean,
+    onSelect5: () -> Unit,
+    onSelect10: () -> Unit,
+    onSelectCustom: () -> Unit,
+) {
+    val trackShape = RoundedCornerShape(11.dp)
+    val itemShape = RoundedCornerShape(9.dp)
+    val trackColor = MiuixTheme.colorScheme.secondaryContainer
+    val activeBg = MiuixTheme.colorScheme.surface
+    val activeText = MiuixTheme.colorScheme.onSurface
+    val inactiveText = MiuixTheme.colorScheme.onSurfaceVariantSummary
+
+    LimitedFontScale(TIMEOUT_PILL_MAX_FONT_SCALE) {
+        Row(
+            modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .clip(trackShape)
+                .background(trackColor, trackShape)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val entries = listOf(
+                Triple(stringResource(R.string.seconds_value, 5), activeSlot == HomeTimeoutSlot.Short5, onSelect5),
+                Triple(stringResource(R.string.seconds_value, 10), activeSlot == HomeTimeoutSlot.Normal10, onSelect10),
+                Triple(customLabel, activeSlot == HomeTimeoutSlot.Custom, onSelectCustom),
+            )
+            entries.forEach { (label, isSelected, onClick) ->
+                Box(
+                    modifier = Modifier
+                        .then(if (fillWidth) Modifier.weight(1f) else Modifier)
+                        .heightIn(min = 38.dp)
+                        .clip(itemShape)
+                        .then(if (isSelected) Modifier.background(activeBg, itemShape) else Modifier)
+                        .semantics { selected = isSelected }
+                        .clickable(role = Role.RadioButton, onClick = onClick)
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MiuixTheme.textStyles.footnote1,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) activeText else inactiveText,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomTimeoutDialog(
+    show: Boolean,
+    currentSeconds: Long,
+    onDismiss: () -> Unit,
+    onSave: (Long) -> Unit,
+) {
+    var timeoutText by rememberSaveable(show) { mutableStateOf(currentSeconds.toString()) }
+    AppDialog(
+        show = show,
+        title = stringResource(R.string.auto_disappear),
+        summary = stringResource(R.string.auto_disappear_default_note),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            AppTextField(
+                value = timeoutText,
+                onValueChange = { raw -> timeoutText = raw.filter(Char::isDigit).take(9) },
+                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.seconds),
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AppActionTextButton(
+                    text = stringResource(R.string.cancel),
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                AppActionButton(
+                    onClick = {
+                        val parsed = timeoutText.toLongOrNull()?.takeIf { it >= 1L } ?: currentSeconds
+                        onSave(parsed)
+                    },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            }
         }
     }
 }
@@ -474,3 +657,4 @@ private fun CustomTestDialog(
 
 private val DialogContentPadding = 24.dp
 private val SwitchRowMargin = PaddingValues(horizontal = DialogContentPadding, vertical = 14.dp)
+private const val TIMEOUT_PILL_MAX_FONT_SCALE = 1.25f

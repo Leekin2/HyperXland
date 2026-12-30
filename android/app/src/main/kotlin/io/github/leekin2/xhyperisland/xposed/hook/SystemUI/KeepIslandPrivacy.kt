@@ -253,7 +253,10 @@ internal class KeepIslandPrivacy(
         val shownIcons = if (showExpanded && privacyOptions.iconSharesSideWithText(texts)) {
             listOf(categories.last())
         } else categories
-        val iconStrip = if (iconSide != PrivacyIslandSide.HIDDEN) createPrivacyIcon(context, shownIcons) else null
+        val balance = iconSide == PrivacyIslandSide.LEFT && privacyOptions.iconSharesSideWithText(texts)
+        val iconStrip = if (iconSide != PrivacyIslandSide.HIDDEN) {
+            createPrivacyIcon(context, shownIcons, if (balance) iconPaddingOffsetDp() else 0f)
+        } else null
         val takeover = PrivacyTakeover(
             categories = categories,
             expanded = showExpanded,
@@ -265,7 +268,7 @@ internal class KeepIslandPrivacy(
             iconStrip = iconStrip,
             iconSide = iconSide,
             color = categories.last().color,
-            texts = texts.first.ifBlank { " " } to texts.second,
+            texts = privacyOptions.withCameraGap(texts).let { it.first.ifBlank { " " } to it.second },
         )
         privacyTakeover = takeover
         if (privacyYielding) {
@@ -352,7 +355,15 @@ internal class KeepIslandPrivacy(
     fun attachedPrivacyTakeover(): PrivacyTakeover? =
         privacyTakeover.takeIf { privacyOptions.mode == PrivacyIslandMode.ATTACHED }
 
-    private fun createPrivacyIcon(context: Context, categories: List<PrivacyAccess>): Icon {
+    /** The user's icon padding is meant for app icons; a small glyph would end up far from the edge. */
+    private fun iconPaddingOffsetDp(): Float =
+        (ConfigManager.getDouble("pref_island_icon_padding", 8.0).coerceIn(0.0, 10.0) - 8.0).toFloat().coerceAtLeast(0f)
+
+    private fun createPrivacyIcon(
+        context: Context,
+        categories: List<PrivacyAccess>,
+        shiftLeftDp: Float = 0f,
+    ): Icon {
         val resources = context.resources
         val size = privacyPx(context, PRIVACY_ICON_DP)
         val gap = privacyPx(context, PRIVACY_ICON_GAP_DP)
@@ -361,9 +372,11 @@ internal class KeepIslandPrivacy(
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val top = (height - size) / 2
+        val shift = (shiftLeftDp * resources.displayMetrics.density).roundToInt()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         categories.forEachIndexed { index, category ->
-            val left = index * (size + gap)
+            // Only the glyph's own empty edge is used, so nothing is cut off.
+            val left = index * (size + gap) - shift
             val color = Color.parseColor(category.color)
             val id = resources.getIdentifier(category.systemIcon, "drawable", "com.android.systemui")
                 .takeIf { it != 0 }

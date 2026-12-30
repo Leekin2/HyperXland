@@ -4,13 +4,16 @@ package io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.replybo
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.leekin2.xhyperisland.xposed.diagnostics.profiledHook
+import io.github.leekin2.xhyperisland.xposed.message.ButtonChipLayout
 import io.github.leekin2.xhyperisland.xposed.utils.safely
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -85,7 +88,10 @@ internal object ReplyActionButtonsHook {
                         content.setTag(ReplyBoxTags.TAG_STYLE_TASK, null)
                         if (!isEnabled()) return@safely
                         val list = content.findViewById<View>(actionsId)
-                        if (list is ViewGroup) styleButtons(list, rowView.context)
+                        if (list is ViewGroup) {
+                            watchListLayout(list, rowView.context, isEnabled)
+                            styleButtons(list, rowView.context)
+                        }
                         trimCollapsedStrip(content, stripIds, isEnabled)
                         val hasButtons = list is ViewGroup && hasVisibleButtons(list)
                         val container = if (containerId != 0) content.findViewById<View>(containerId) else null
@@ -213,7 +219,8 @@ internal object ReplyActionButtonsHook {
         }
         if (buttons.isEmpty()) return
 
-        val dp = res.displayMetrics.density
+        val dm = res.displayMetrics
+        val dp = dm.density
         val title = ReplyBoxDrawables.findTitle(list)
         val light = if (title is TextView) {
             ReplyBoxDrawables.lightInk(title.currentTextColor)
@@ -224,9 +231,31 @@ internal object ReplyActionButtonsHook {
         }
         val chipColor = ReplyBoxDrawables.surface(ctx, light, 0x26FFFFFF, 0x33000000, 0x17000000)
         val textColor = if (light) 0xE6FFFFFF.toInt() else 0xCC000000.toInt()
-        val textSizePx = if (size != 0) runCatching { res.getDimension(size) }.getOrDefault(0f) else 0f
+        val rawSizePx = if (size != 0) runCatching { res.getDimension(size) }.getOrDefault(0f) else 0f
+        val minReadablePx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            ButtonChipLayout.MIN_READABLE_SP,
+            dm,
+        )
+        val textSizePx = maxOf(rawSizePx, minReadablePx)
 
-        var textWidth = 0f
+        val labels = ArrayList<String>(buttons.size)
+        val sigBuilder = StringBuilder()
+        val available = list.width - list.paddingStart - list.paddingEnd - collapsibleIndent(list)
+        sigBuilder.append(available).append('|').append(buttons.size).append('|').append(dm.scaledDensity)
+            .append('|').append(chipColor).append('|').append(textColor).append('|').append(textSizePx.toRawBits())
+
+        for (button in buttons) {
+            val label = button.text
+            labels += label?.toString().orEmpty()
+            sigBuilder.append('|').append(label?.length ?: 0).append(':').append(label?.toString()?.hashCode() ?: 0)
+        }
+
+        // Check signature BEFORE mutating textSize/maxWidth so a matching re-pass never clobbers a fitted row.
+        val sig = sigBuilder.toString()
+        if (available > 0 && sig == list.getTag(ReplyBoxTags.TAG_APPLIED_CHIP_SIG)) return
+        if (available > 0) list.setTag(ReplyBoxTags.TAG_APPLIED_CHIP_SIG, sig)
+
         for (button in buttons) {
             val chip = GradientDrawable().apply {
                 cornerRadius = 20f * dp
@@ -235,30 +264,78 @@ internal object ReplyActionButtonsHook {
             button.background = chip
             button.backgroundTintList = null
             button.setTextColor(textColor)
-            if (textSizePx > 0f) button.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+            button.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
             button.minHeight = 0
             button.minimumHeight = 0
             button.minWidth = 0
             button.minimumWidth = 0
+            button.maxWidth = Int.MAX_VALUE
             button.isAllCaps = false
-            val label = button.text
-            if (!label.isNullOrEmpty()) textWidth += button.paint.measureText(label, 0, label.length)
         }
 
-        val available = list.width - list.paddingStart - list.paddingEnd - collapsibleIndent(list)
-        val (horizontal, gap) = ReplyBoxTags.chooseChipStep(textWidth, buttons.size, available, dp)
-        val vertical = if (pad != 0) {
+        // Same rule as island card buttons: a word is never cut; shrink toward 12 sp only if needed.
+        val (sizePx, plan) = ButtonChipLayout.fitRow(
+            labels = labels,
+            paint = buttons.first().paint,
+            startPx = textSizePx,
+            minPx = minReadablePx,
+            stepPx = 0.5f * dm.scaledDensity,
+            availableWidthPx = available,
+            density = dp,
+            steps = ButtonChipLayout.PANEL_STEPS,
+            fillRow = false,
+            minButtonWidthPx = 0,
+        )
+        if (kotlin.math.abs(sizePx - textSizePx) > 0.1f) {
+            for (button in buttons) button.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx)
+        }
+        val baseVertical = if (pad != 0) {
             runCatching { res.getDimensionPixelSize(pad) }.getOrElse { Math.round(7f * dp) }
         } else {
             Math.round(7f * dp)
         }
+        val vertical = if (plan.anyWrapped) minOf(baseVertical, Math.round(5f * dp)) else baseVertical
         for (i in buttons.indices) {
             val button = buttons[i]
-            button.setPaddingRelative(horizontal, vertical, horizontal, vertical)
+            val item = plan.items[i]
+            button.setPaddingRelative(plan.horizontalPaddingPx, vertical, plan.horizontalPaddingPx, vertical)
+            button.gravity = Gravity.CENTER
+            button.ellipsize = TextUtils.TruncateAt.END
+            if (item.maxLines > 1) {
+                button.isSingleLine = false
+                button.maxLines = item.maxLines
+            } else {
+                button.isSingleLine = true
+                button.maxLines = 1
+            }
+            if (item.widthPx != null) {
+                button.maxWidth = item.widthPx
+            }
             val lp = button.layoutParams as? LinearLayout.LayoutParams ?: continue
-            lp.marginStart = if (i == 0) 0 else gap
+            lp.width = item.widthPx ?: ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.weight = 0f
+            lp.marginStart = if (i == 0) 0 else plan.gapPx
             lp.marginEnd = 0
             button.layoutParams = lp
+        }
+    }
+
+    private fun watchListLayout(list: ViewGroup, systemUi: Context?, isEnabled: () -> Boolean) {
+        if (list.getTag(ReplyBoxTags.TAG_LAYOUT_WATCH) != null) return
+        list.setTag(ReplyBoxTags.TAG_LAYOUT_WATCH, java.lang.Boolean.TRUE)
+        list.addOnLayoutChangeListener { v, left, _, right, _, oldLeft, _, oldRight, _ ->
+            safely(TAG) {
+                if (!isEnabled()) return@safely
+                val w = right - left
+                if (w <= 0 || w == oldRight - oldLeft) return@safely
+                val group = v as? ViewGroup ?: return@safely
+                group.post {
+                    safely(TAG) {
+                        if (isEnabled()) styleButtons(group, systemUi)
+                    }
+                }
+            }
         }
     }
 

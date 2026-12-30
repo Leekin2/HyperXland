@@ -71,6 +71,12 @@ internal object ConfigStorageSchema {
         "island_outer_glow_color" to LegacyField("pref_media_island_outer_glow_color_", ""),
     )
 
+    val appChannelDefaultFields = mapOf(
+        "timeout" to LegacyField("pref_app_timeout_", CHANNEL_TIMEOUT_DEFAULT),
+        "keep_until_read" to LegacyField("pref_app_keep_until_read_", "default"),
+        "focus" to LegacyField("pref_app_focus_", "default"),
+    )
+
     val channelFields = mapOf(
         "template" to LegacyField(CHANNEL_TEMPLATE_PREFIX, CHANNEL_TEMPLATE_DEFAULT),
         "renderer" to LegacyField("pref_channel_renderer_", "image_text_with_buttons_4"),
@@ -82,6 +88,7 @@ internal object ConfigStorageSchema {
         "first_float" to LegacyField("pref_channel_first_float_", "default"),
         "enable_float" to LegacyField("pref_channel_enable_float_", "default"),
         "timeout" to LegacyField("pref_channel_timeout_", CHANNEL_TIMEOUT_DEFAULT),
+        "keep_until_read" to LegacyField("pref_channel_keep_until_read_", "default"),
         "marquee" to LegacyField("pref_channel_marquee_", "default"),
         "marquee_auto_hide" to LegacyField("pref_channel_marquee_auto_hide_", "default"),
         "restore_lockscreen" to LegacyField("pref_channel_restore_lockscreen_", "default"),

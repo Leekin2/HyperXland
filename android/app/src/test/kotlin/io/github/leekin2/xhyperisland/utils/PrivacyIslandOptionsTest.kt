@@ -25,6 +25,24 @@ class PrivacyIslandOptionsTest {
     }
 
     @Test
+    fun shortTextsKeepAwayFromTheCamera() {
+        val options = PrivacyIslandOptions()
+        val gap = PrivacyIslandOptions.CAMERA_GAP
+
+        assertEquals("Tinder$gap" to "${gap}定位", options.withCameraGap("Tinder" to "定位"))
+        assertEquals("" to "${gap}Camera", options.withCameraGap("" to "Camera"))
+    }
+
+    @Test
+    fun longAndRightToLeftTextsStayAsTheyAre() {
+        val long = "A rather long app name" to ""
+        val rtl = "الكاميرا" to "الموقع"
+
+        assertEquals(long, PrivacyIslandOptions().withCameraGap(long))
+        assertEquals(rtl, PrivacyIslandOptions().withCameraGap(rtl))
+    }
+
+    @Test
     fun onlyAnIconBesideATextIsReducedToOne() {
         val left = PrivacyIslandOptions(iconSide = PrivacyIslandSide.LEFT)
 

@@ -12,11 +12,11 @@ class ButtonTitleTest {
     }
 
     @Test
-    fun longTitlesOfTwoButtonsGetSmaller() {
-        assertEquals("<small>Manage Notifications</small>", ButtonTitle.html("Manage Notifications", 2))
-        assertEquals("<small><small>Benachrichtigungen verwalten</small></small>",
-            ButtonTitle.html("Benachrichtigungen verwalten", 2))
-        assertEquals("<small>将这些消息标记为已读</small>", ButtonTitle.html("将这些消息标记为已读", 2))
+    fun longTitlesNeverShrinkWithSmallTags() {
+        assertEquals("Okundu olarak işaretle", ButtonTitle.html("Okundu olarak işaretle", 2))
+        assertEquals("Benachrichtigungen verwalten", ButtonTitle.html("Benachrichtigungen verwalten", 2))
+        assertEquals("Отметить как прочитанное", ButtonTitle.html("Отметить как прочитанное", 2))
+        assertEquals("将这些消息标记为已读", ButtonTitle.html("将这些消息标记为已读", 2))
     }
 
     @Test

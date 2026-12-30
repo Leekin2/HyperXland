@@ -101,6 +101,7 @@ internal fun hasAdvancedChannelChanges(
         template = untouched.template,
         islandEnabled = untouched.islandEnabled,
         timeout = untouched.timeout,
+        keepUntilRead = untouched.keepUntilRead,
         firstFloat = untouched.firstFloat,
         enableFloat = untouched.enableFloat,
     )
@@ -249,6 +250,14 @@ internal fun ChannelSettingsFormPage(
                                 timeoutDialog = true
                             },
                         )
+                        TriField(
+                            stringResource(R.string.keep_until_read),
+                            state.keepUntilRead,
+                            triValues,
+                            triLabels(defaults.keepUntilRead),
+                        ) {
+                            onStateChange(state.copy(keepUntilRead = it))
+                        }
                         TriField(stringResource(R.string.first_float), state.firstFloat, triValues, triLabels(defaults.firstFloat)) {
                             onStateChange(state.copy(firstFloat = it))
                         }
@@ -337,8 +346,8 @@ internal fun ChannelSettingsFormPage(
                                     }
                                     FormDropdown(
                                         title = stringResource(R.string.marquee_auto_hide),
-                                        value = state.marqueeAutoHide,
-                                        values = optionalValues(isBatch, OPTION_DEFAULT, OPTION_OFF, "1", "2", "1_override", "2_override"),
+                                        value = state.marqueeAutoHide?.removeSuffix("_override"),
+                                        values = optionalValues(isBatch, OPTION_DEFAULT, OPTION_OFF, "1", "2"),
                                         labels = optionalLabels(
                                             isBatch,
                                             noChange,
@@ -349,8 +358,6 @@ internal fun ChannelSettingsFormPage(
                                             off,
                                             stringResource(R.string.marquee_once),
                                             stringResource(R.string.marquee_twice),
-                                            stringResource(R.string.marquee_once_override),
-                                            stringResource(R.string.marquee_twice_override),
                                         ),
                                         enabled = marqueeEnabled,
                                     ) { onStateChange(state.copy(marqueeAutoHide = it)) }
@@ -814,11 +821,9 @@ private fun statusBarIconShortLabel(value: Int): String = stringResource(
 )
 
 @Composable
-private fun marqueeAutoHideLabel(value: String): String = when (value) {
+private fun marqueeAutoHideLabel(value: String): String = when (value.removeSuffix("_override")) {
     "1" -> stringResource(R.string.marquee_once)
     "2" -> stringResource(R.string.marquee_twice)
-    "1_override" -> stringResource(R.string.marquee_once_override)
-    "2_override" -> stringResource(R.string.marquee_twice_override)
     else -> stringResource(R.string.disabled_option)
 }
 

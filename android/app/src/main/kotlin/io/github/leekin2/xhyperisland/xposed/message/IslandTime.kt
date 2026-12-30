@@ -32,6 +32,28 @@ object IslandTime {
     /** Normal duration passed via notification extras so MarqueeHook waits for one scroll pass. */
     const val EXTRA_TEXT_STAY_SECS = "hyperisland_text_stay_secs"
 
+    /** Marks a message island kept until read so MarqueeHook does not auto-dismiss it after a loop. */
+    const val EXTRA_KEEP_UNTIL_READ = "hyperisland_keep_until_read"
+
+    /** Marks an auto-expanded message card so MarqueeHook does not override or restart its timer. */
+    const val EXTRA_AUTO_EXPAND = "hyperisland_auto_expand"
+
+    /**
+     * Marks an auto-expanded plain message whose text overflows the single-line card and should
+     * finish one marquee pass on the big island after the card closes (without extending card time).
+     */
+    const val EXTRA_AUTO_EXPAND_MARQUEE = "hyperisland_auto_expand_marquee"
+
+    /** Explicit auto-expanded card duration (seconds) so MarqueeHook deducts it only from minStay. */
+    const val EXTRA_AUTO_EXPAND_CARD_SECS = "hyperisland_auto_expand_card_secs"
+
+    /** Estimated single-line text width (dp) above which an auto-expanded card allows one marquee pass. */
+    const val AUTO_EXPAND_OVERFLOW_DP = 1500f
+
+    /** The same limit for a card that closes quickly: about one line, as nobody has time to open the message. */
+    private const val SHORT_CARD_OVERFLOW_DP = 400f
+    private const val SHORT_CARD_SECS = 10
+
     /** Target scroll duration (seconds) before a waiting marquee begins speeding up long text. */
     const val MARQUEE_COMFORTABLE_SCROLL_SECS = 25
 
@@ -61,11 +83,61 @@ object IslandTime {
 
     private const val UNREADABLE_SETTING_SECS = 5
 
+    data class StayPreference(
+        /** Effective explicit timeout string ("default" or positive seconds). */
+        val effectiveTimeout: String,
+        /** True when keep-until-read won at channel, app, or global level. */
+        val keepUntilRead: Boolean,
+    )
+
+    /**
+     * Resolves message stay precedence strictly as:
+     * channel (explicit timeout or keep-until-read) -> app (explicit timeout or keep-until-read) -> global.
+     */
+    fun resolveStayPreference(
+        channelTimeout: String,
+        channelKeepUntilRead: String,
+        appTimeout: String,
+        appKeepUntilRead: String,
+        defaultKeepUntilRead: Boolean,
+    ): StayPreference {
+        val chTimeout = channelTimeout.trim().ifEmpty { "default" }
+        val chKeep = channelKeepUntilRead.trim().lowercase().ifEmpty { "default" }
+        val aTimeout = appTimeout.trim().ifEmpty { "default" }
+        val aKeep = appKeepUntilRead.trim().lowercase().ifEmpty { "default" }
+
+        if (chTimeout != "default") {
+            return StayPreference(effectiveTimeout = chTimeout, keepUntilRead = false)
+        }
+        if (chKeep == "on") {
+            return StayPreference(effectiveTimeout = "default", keepUntilRead = true)
+        }
+        if (chKeep == "off") {
+            return StayPreference(effectiveTimeout = aTimeout, keepUntilRead = false)
+        }
+        if (aTimeout != "default") {
+            return StayPreference(effectiveTimeout = aTimeout, keepUntilRead = false)
+        }
+        if (aKeep == "on") {
+            return StayPreference(effectiveTimeout = "default", keepUntilRead = true)
+        }
+        if (aKeep == "off") {
+            return StayPreference(effectiveTimeout = "default", keepUntilRead = false)
+        }
+        return StayPreference(effectiveTimeout = "default", keepUntilRead = defaultKeepUntilRead)
+    }
+
     data class Stay(
         /** Timeout sent to HyperOS (`islandTimeout`); never [Int.MAX_VALUE] for message islands. */
         val timeoutSecs: Int,
         /** Non-null when MarqueeHook should own dismissal for one pass without closing early. */
         val textStaySecs: Int? = null,
+        /** True when this plain message island should stay until read/cleared/dismissed (3600 s + renewal). */
+        val keepUntilRead: Boolean = false,
+        /** Optional `param_island.expandedTime` seconds for auto-expanded cards; null leaves HyperOS default. */
+        val expandedTimeSecs: Int? = null,
+        /** True when an auto-expanded overflowing message should finish one marquee pass after card collapse. */
+        val autoExpandMarqueePass: Boolean = false,
     )
 
     /**
@@ -77,8 +149,26 @@ object IslandTime {
         normal: Int,
         job: Job,
         states: Collection<ProgressState> = emptyList(),
+    ): Int = seconds(
+        channel = channel,
+        appTimeout = "default",
+        normal = normal,
+        job = job,
+        states = states,
+    )
+
+    /**
+     * Resolves stay duration in strict precedence: per-channel [channel] -> per-app [appTimeout] -> global [normal].
+     */
+    fun seconds(
+        channel: String,
+        appTimeout: String,
+        normal: Int,
+        job: Job,
+        states: Collection<ProgressState> = emptyList(),
     ): Int = when {
         channel != "default" -> channel.toIntOrNull()?.coerceAtLeast(1) ?: UNREADABLE_SETTING_SECS
+        appTimeout != "default" -> appTimeout.toIntOrNull()?.coerceAtLeast(1) ?: UNREADABLE_SETTING_SECS
         job == Job.NONE || ProgressState.FAILED in states -> normal
         ProgressState.PAUSED in states || ProgressState.WAITING in states -> maxOf(normal, PAUSED_SECS)
         ProgressState.COMPLETE in states -> normal
@@ -172,6 +262,11 @@ object IslandTime {
         return maxOf(normal.coerceAtLeast(1), loopBudget * clampedLoops) + MARQUEE_CAP_MARGIN_SECS
     }
 
+    /** True when [text] is too long to read within an auto-expanded single-line card. */
+    fun overflowsAutoExpandCard(text: String, fontScale: Float = 1f, cardSecs: Int = SHORT_CARD_SECS): Boolean =
+        estimatedWidthDp(text, fontScale) >
+            if (cardSecs < SHORT_CARD_SECS) SHORT_CARD_OVERFLOW_DP else AUTO_EXPAND_OVERFLOW_DP
+
     /**
      * Resolves both the HyperOS island timeout and whether MarqueeHook should wait for one pass.
      * Only applies to plain messages (`job == Job.NONE`) when the marquee hook is active.
@@ -190,38 +285,109 @@ object IslandTime {
         marqueeText: String = "",
         marqueeSpeedDpPerSec: Float = DEFAULT_MARQUEE_SPEED_DP_PER_SEC,
         marqueeFontScale: Float = 1f,
+        keepUntilRead: Boolean = false,
+        appTimeout: String = "default",
+        autoExpand: Boolean = false,
+        updateExpand: Boolean = false,
     ): Stay {
-        val baseSecs = seconds(channel, normal, job, states)
+        val baseSecs = seconds(channel, appTimeout, normal, job, states)
+        val hasExplicitTimeout = channel != "default" || appTimeout != "default"
+        val isPlainMessage = job == Job.NONE && !isOngoing && !isCounter
+        // Explicit per-channel or per-app seconds always win; keep-until-read applies only to plain messages.
+        if (keepUntilRead && !hasExplicitTimeout && isPlainMessage) {
+            return Stay(
+                timeoutSecs = maxOf(normal.coerceAtLeast(1), ACTIVITY_SECS),
+                textStaySecs = null,
+                keepUntilRead = true,
+                expandedTimeSecs = normal.coerceAtLeast(1),
+            )
+        }
+        val cardExpandedTime = if (isPlainMessage && (autoExpand || updateExpand)) baseSecs else null
+        val overflowsCard = hasText && overflowsAutoExpandCard(marqueeText, marqueeFontScale, baseSecs)
+        if (autoExpand && isPlainMessage) {
+            if (marqueeHookReady && marqueeEnabled && overflowsCard) {
+                val loopBudget = marqueeLoopBudgetSecs(
+                    text = marqueeText,
+                    speedDpPerSec = marqueeSpeedDpPerSec,
+                    fontScale = marqueeFontScale,
+                )
+                return Stay(
+                    timeoutSecs = baseSecs +
+                        MarqueeDismissPolicy.AUTO_EXPAND_LAYOUT_GRACE_SECS +
+                        loopBudget +
+                        MARQUEE_CAP_MARGIN_SECS,
+                    textStaySecs = null,
+                    keepUntilRead = false,
+                    expandedTimeSecs = cardExpandedTime,
+                    autoExpandMarqueePass = true,
+                )
+            }
+            // Short/fitting text: card and island finish together at baseSecs.
+            return Stay(
+                timeoutSecs = baseSecs,
+                textStaySecs = null,
+                keepUntilRead = false,
+                expandedTimeSecs = cardExpandedTime,
+            )
+        }
         if (!marqueeHookReady || !marqueeEnabled || isOngoing || isCounter || !hasText || job != Job.NONE) {
-            return Stay(timeoutSecs = baseSecs)
+            return Stay(timeoutSecs = baseSecs, expandedTimeSecs = cardExpandedTime)
         }
         val mode = marqueeAutoHide.trim().lowercase()
-        if (mode == "1_override" || mode == "2_override") {
-            val loops = if (mode == "2_override") 2 else 1
+        if (mode == "1" || mode == "2" || mode == "1_override" || mode == "2_override") {
+            val loops = if (mode == "2" || mode == "2_override") 2 else 1
+            val baseCap = marqueeCapSecs(
+                normal = baseSecs,
+                loops = loops,
+                text = marqueeText,
+                speedDpPerSec = marqueeSpeedDpPerSec,
+                fontScale = marqueeFontScale,
+            )
+            val effectiveCap = if (updateExpand && overflowsCard && cardExpandedTime != null) {
+                val loopBudget = marqueeLoopBudgetSecs(marqueeText, marqueeSpeedDpPerSec, marqueeFontScale)
+                maxOf(
+                    baseCap,
+                    cardExpandedTime +
+                        MarqueeDismissPolicy.AUTO_EXPAND_LAYOUT_GRACE_SECS +
+                        loopBudget * loops +
+                        MARQUEE_CAP_MARGIN_SECS,
+                )
+            } else {
+                baseCap
+            }
             return Stay(
-                timeoutSecs = marqueeCapSecs(
-                    normal = baseSecs,
-                    loops = loops,
-                    text = marqueeText,
-                    speedDpPerSec = marqueeSpeedDpPerSec,
-                    fontScale = marqueeFontScale,
-                ),
+                timeoutSecs = effectiveCap,
+                expandedTimeSecs = cardExpandedTime,
             )
         }
-        if (mode == "off" && channel == "default") {
+        if (mode == "off" && !hasExplicitTimeout) {
             val staySecs = normal.coerceAtLeast(1)
+            val baseCap = marqueeCapSecs(
+                normal = staySecs,
+                loops = 1,
+                text = marqueeText,
+                speedDpPerSec = marqueeSpeedDpPerSec,
+                fontScale = marqueeFontScale,
+            )
+            val effectiveCap = if (updateExpand && overflowsCard && cardExpandedTime != null) {
+                val loopBudget = marqueeLoopBudgetSecs(marqueeText, marqueeSpeedDpPerSec, marqueeFontScale)
+                maxOf(
+                    baseCap,
+                    cardExpandedTime +
+                        MarqueeDismissPolicy.AUTO_EXPAND_LAYOUT_GRACE_SECS +
+                        loopBudget +
+                        MARQUEE_CAP_MARGIN_SECS,
+                )
+            } else {
+                baseCap
+            }
             return Stay(
-                timeoutSecs = marqueeCapSecs(
-                    normal = staySecs,
-                    loops = 1,
-                    text = marqueeText,
-                    speedDpPerSec = marqueeSpeedDpPerSec,
-                    fontScale = marqueeFontScale,
-                ),
+                timeoutSecs = effectiveCap,
                 textStaySecs = staySecs,
+                expandedTimeSecs = cardExpandedTime,
             )
         }
-        return Stay(timeoutSecs = baseSecs)
+        return Stay(timeoutSecs = baseSecs, expandedTimeSecs = cardExpandedTime)
     }
 
     private fun isWideCodePoint(codePoint: Int): Boolean =

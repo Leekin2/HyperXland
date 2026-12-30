@@ -37,6 +37,13 @@ internal const val KEY_CHARGE_RIGHT_MODE = "pref_charge_island_right_mode"
 internal const val KEY_CHARGE_DURATION_MODE = "pref_charge_island_duration_mode"
 internal const val KEY_CHARGE_DURATION_SECONDS = "pref_charge_island_duration_seconds"
 internal const val KEY_CHARGE_OUTER_GLOW = "pref_charge_island_outer_glow"
+internal const val KEY_HOTSPOT_ISLAND = "pref_hotspot_island"
+internal const val KEY_HOTSPOT_SHOW_ZERO = "pref_hotspot_island_show_zero"
+internal const val KEY_HOTSPOT_ICON_COLOR = "pref_hotspot_island_icon_color"
+internal const val KEY_HOTSPOT_LEFT_MODE = "pref_hotspot_island_left_mode"
+internal const val KEY_HOTSPOT_RIGHT_MODE = "pref_hotspot_island_right_mode"
+internal const val KEY_HIDE_STATUS_BAR = "pref_hide_status_bar"
+internal const val KEY_HIDE_STATUS_BAR_LOCKSCREEN = "pref_hide_status_bar_lockscreen"
 internal const val KEY_FACE_UNLOCK_ISLAND = "pref_face_unlock_island"
 internal const val KEY_FACE_UNLOCK_FIRST_FLOAT = "pref_face_unlock_island_first_float"
 internal const val KEY_FACE_UNLOCK_ANIMATION = "pref_face_unlock_island_animation_style"
@@ -82,6 +89,10 @@ internal const val MODE_LEVEL = "level"
 internal const val MODE_TEMPERATURE = "temperature"
 internal const val DURATION_CUSTOM = "custom"
 internal const val DURATION_PERSISTENT = "persistent"
+internal const val HOTSPOT_MODE_CLIENTS = "clients"
+internal const val HOTSPOT_MODE_DATA = "data"
+internal const val HOTSPOT_MODE_SPEED = "speed"
+internal const val HOTSPOT_MODE_NONE = "none"
 internal const val ANIMATION_LOCK = "lock"
 internal const val ANIMATION_LOCK_2 = "lock_2"
 internal const val HEART_RATE_READ_MODE_BROADCAST = "heart_rate_broadcast"
@@ -145,8 +156,10 @@ internal enum class ExtensionSettingsDetail {
     Bluetooth,
     HeartRate,
     Charge,
+    Hotspot,
     FaceUnlock,
     LockscreenNegativePage,
     MusicIslandSpectrum,
     PrivacyIsland,
+    ScreenRecorder,
 }

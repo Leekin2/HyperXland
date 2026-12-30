@@ -2,10 +2,9 @@ package io.github.leekin2.xhyperisland.compose.page.settings.extensions
 
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.leekin2.xhyperisland.compose.component.imageVector
@@ -22,23 +21,22 @@ internal fun HookExtensionScaffold(
     onBack: () -> Unit,
     snackbarHost: @Composable () -> Unit = {},
     restartPackages: Set<String>? = null,
+    restartDialogState: MutableState<Boolean> = remember { mutableStateOf(false) },
     content: LazyListScope.() -> Unit,
 ) {
-    var showRestartDialog by remember { mutableStateOf(false) }
-
     DetailPage(
         title = title,
         onBack = onBack,
         actionIcon = MiuixIcons.Symbol.Refresh.imageVector,
         actionDescription = stringResource(R.string.restart_scope),
-        onAction = { showRestartDialog = true },
+        onAction = { restartDialogState.value = true },
         snackbarHost = snackbarHost,
         content = content,
     )
 
     RestartScopeDialog(
-        show = showRestartDialog,
-        onDismiss = { showRestartDialog = false },
+        show = restartDialogState.value,
+        onDismiss = { restartDialogState.value = false },
         allowedPackages = restartPackages,
         preselectedPackages = restartPackages.orEmpty(),
     )

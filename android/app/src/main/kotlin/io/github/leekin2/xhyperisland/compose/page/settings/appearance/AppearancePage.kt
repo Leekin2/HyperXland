@@ -58,6 +58,7 @@ internal fun AppearancePage(
 ) {
     var sectionTarget by rememberSaveable { mutableStateOf<AppearanceSection?>(null) }
     var sectionVisible by rememberSaveable { mutableStateOf(false) }
+    var returnToCustomize by rememberSaveable { mutableStateOf(false) }
     var predictiveBackActive by remember { mutableStateOf(false) }
     var predictiveCommitting by remember { mutableStateOf(false) }
     val predictiveProgress = remember { Animatable(0f) }
@@ -72,11 +73,20 @@ internal fun AppearancePage(
     )
 
     fun openSection(section: AppearanceSection) {
+        if (section in EFFECTS_SUBSECTIONS && sectionTarget == AppearanceSection.EffectsAndMore && sectionVisible) {
+            returnToCustomize = true
+        }
         sectionTarget = section
         sectionVisible = true
     }
 
     fun closeSection() {
+        if (returnToCustomize && sectionTarget in EFFECTS_SUBSECTIONS) {
+            returnToCustomize = false
+            sectionTarget = AppearanceSection.EffectsAndMore
+            return
+        }
+        returnToCustomize = false
         sectionVisible = false
     }
 
@@ -178,6 +188,8 @@ internal fun AppearancePage(
                 when (sectionTarget) {
                     AppearanceSection.Size -> AppearanceSizePage(prefs, ::closeSection)
                     AppearanceSection.Background -> AppearanceBackgroundPage(prefs, onOpenMaterial, onOpenSceneBrightness, ::closeSection)
+                    AppearanceSection.TextAndIcons -> AppearanceTextAndIconsPage(prefs, ::closeSection)
+                    AppearanceSection.EffectsAndMore -> AppearanceEffectsAndMorePage(prefs, ::openSection, ::closeSection)
                     AppearanceSection.Text -> AppearanceTextPage(prefs, ::closeSection)
                     AppearanceSection.Icon -> AppearanceIconPage(prefs, ::closeSection)
                     AppearanceSection.Outline -> AppearanceOutlinePage(prefs, ::closeSection)
@@ -189,3 +201,9 @@ internal fun AppearancePage(
         }
     }
 }
+
+private val EFFECTS_SUBSECTIONS = setOf(
+    AppearanceSection.Outline,
+    AppearanceSection.Animation,
+    AppearanceSection.MoreUi,
+)

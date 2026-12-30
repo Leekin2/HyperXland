@@ -21,25 +21,31 @@ import io.github.leekin2.xhyperisland.compose.data.rememberStringPreference
  * - 焦点通知：岛内展开态，`DynamicIslandBaseContentView.updateMiniBar()`；
  * - 普通通知：通知栏 / 悬浮通知行，`ExpandableNotificationRowInjector.updateMiniWindowBar()`。
  */
+import androidx.compose.foundation.lazy.LazyListScope
+
 @Composable
 internal fun AppearanceMoreUiPage(prefs: FlutterPrefsRepository, onBack: () -> Unit) {
     AppearanceDetailPage(title = stringResource(R.string.mini_bar_section), onBack = onBack) {
-        item {
-            Column {
-                AppCard(modifier = Modifier.fillMaxWidth()) {
-                    MiniBarBehaviorRow(
-                        prefs = prefs,
-                        key = KEY_MINI_BAR_BEHAVIOR,
-                        titleRes = R.string.mini_bar_focus_title,
-                        summaryRes = R.string.mini_bar_focus_summary,
-                    )
-                    MiniBarBehaviorRow(
-                        prefs = prefs,
-                        key = KEY_NOTIFICATION_MINI_BAR_BEHAVIOR,
-                        titleRes = R.string.mini_bar_normal_title,
-                        summaryRes = R.string.mini_bar_normal_summary,
-                    )
-                }
+        appearanceMoreUiItems(prefs)
+    }
+}
+
+internal fun LazyListScope.appearanceMoreUiItems(prefs: FlutterPrefsRepository) {
+    item {
+        Column {
+            AppCard(modifier = Modifier.fillMaxWidth()) {
+                MiniBarBehaviorRow(
+                    prefs = prefs,
+                    key = KEY_MINI_BAR_BEHAVIOR,
+                    titleRes = R.string.mini_bar_focus_title,
+                    summaryRes = R.string.mini_bar_focus_summary,
+                )
+                MiniBarBehaviorRow(
+                    prefs = prefs,
+                    key = KEY_NOTIFICATION_MINI_BAR_BEHAVIOR,
+                    titleRes = R.string.mini_bar_normal_title,
+                    summaryRes = R.string.mini_bar_normal_summary,
+                )
             }
         }
     }

@@ -154,7 +154,7 @@ internal fun BackupRestorePage(onBack: () -> Unit) {
             runCatching { withContext(Dispatchers.IO) { ConfigBackupService.exportJson(context) } }
                 .onSuccess {
                     pendingExport = it
-                    createDocument.launch("xhyperisland_config.json")
+                    createDocument.launch("hyperxland_config.json")
                 }
                 .onFailure {
                     busyAction = null

@@ -93,7 +93,7 @@ internal fun IslandPerformancePage(prefs: FlutterPrefsRepository, onBack: () -> 
                     enabled = report != null && !recording && !busy && (report?.optDouble("durationMs") ?: 0.0) > 0,
                     onClick = {
                         pendingExport = report?.toString(2)
-                        export.launch("xhyperisland-performance-${System.currentTimeMillis()}.json")
+                        export.launch("hyperxland-performance-${System.currentTimeMillis()}.json")
                     },
                 )
             }

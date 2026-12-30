@@ -1,5 +1,11 @@
 package io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification
 
+import android.app.Notification
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.github.leekin2.xhyperisland.BuildConfig
@@ -9,8 +15,10 @@ import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.spectrum.L
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.proxy.ProxySourceHeadsUpSuppressHook
 import io.github.leekin2.xhyperisland.xposed.utils.HookUtils
 import io.github.leekin2.xhyperisland.xposed.utils.brief
+import io.github.leekin2.xhyperisland.xposed.utils.safely
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
+import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
@@ -33,8 +41,11 @@ object LabNotificationHooks : BaseHook() {
     private const val VISUAL_INTERRUPTION_DECISION =
         "com.android.systemui.statusbar.notification.interruption.VisualInterruptionDecisionProvider\$Decision"
     private const val SUPPRESS_REASON = "xhyperisland_lab_suppressed"
+    private const val ACTION_LAB_CLICK_PROXY = "io.github.leekin2.xhyperisland.LAB_CLICK_PROXY_ACTION"
 
     @Volatile private var hooked = false
+    @Volatile private var listenerRef: WeakReference<NotificationListenerService>? = null
+    @Volatile private var clickReceiverRegistered = false
 
     override fun getTag() = TAG
 
@@ -63,6 +74,12 @@ object LabNotificationHooks : BaseHook() {
             module.profiledHook("LabNotificationHooks", connected).intercept { chain ->
                 val result = chain.proceed()
                 runCatching {
+                    (chain.thisObject as? NotificationListenerService)?.let {
+                        listenerRef = WeakReference(it)
+                    }
+                    HookUtils.getContext(classLoader)?.let { ctx ->
+                        ensureLabClickReceiver(ctx, module)
+                    }
                     GenericProgressHook.rememberListener(chain.thisObject)
                     val active = listenerClass.getMethod("getActiveNotifications")
                         .invoke(chain.thisObject) as? Array<*>
@@ -80,11 +97,23 @@ object LabNotificationHooks : BaseHook() {
             module.profiledHook("LabNotificationHooks", posted).intercept { chain ->
                 val sbn = chain.args.firstOrNull() as? StatusBarNotification
                 val rMap = chain.args.getOrNull(1) as? NotificationListenerService.RankingMap
+                (chain.thisObject as? NotificationListenerService)?.let {
+                    if (listenerRef?.get() !== it) listenerRef = WeakReference(it)
+                    GenericProgressHook.rememberListener(it)
+                }
+                if (!clickReceiverRegistered) {
+                    runCatching {
+                        HookUtils.getContext(classLoader)?.let { ctx ->
+                            ensureLabClickReceiver(ctx, module)
+                        }
+                    }
+                }
                 if (sbn != null) {
                     // Finish our gate decision, proxy post, and heads-up marker before System UI
                     // evaluates visual interruption for this notification.
                     GenericProgressHook.handleNotificationPosted(sbn, rMap, module)
                     GenericProgressHook.processNotification(sbn, module, classLoader)
+                    logRestyledFocusFlags(sbn, module)
                 }
                 chain.proceed()
             }
@@ -205,6 +234,57 @@ object LabNotificationHooks : BaseHook() {
                 }
             }
         }.getOrNull()
+    }
+
+    private fun ensureLabClickReceiver(context: Context, module: XposedModule) {
+        if (clickReceiverRegistered) return
+        synchronized(this) {
+            if (clickReceiverRegistered) return
+            val appCtx = runCatching { context.applicationContext }.getOrNull() ?: context
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) = safely(TAG) {
+                    if (intent?.action != ACTION_LAB_CLICK_PROXY) return@safely
+                    val notifId = intent.getIntExtra("proxy_notif_id", 0)
+                    val actionKey = intent.getStringExtra("action_key")
+                        ?: "miui.focus.action_action_notification_island_0"
+                    val listener = listenerRef?.get() ?: return@safely
+                    val target = listener.activeNotifications?.firstOrNull {
+                        it.packageName == "com.android.systemui" && it.id == notifId
+                    } ?: return@safely
+                    val extras = target.notification?.extras ?: return@safely
+                    val action: Notification.Action? = if (Build.VERSION.SDK_INT >= 33) {
+                        extras.getParcelable(actionKey, Notification.Action::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        extras.getParcelable(actionKey)
+                    }
+                    val pi = action?.actionIntent ?: return@safely
+                    pi.send()
+                    log(module) { "lab clicked proxy action notifId=$notifId key=$actionKey" }
+                }
+            }
+            val filter = IntentFilter(ACTION_LAB_CLICK_PROXY)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    appCtx.registerReceiver(receiver, filter)
+                }
+                clickReceiverRegistered = true
+            }
+        }
+    }
+
+    private fun logRestyledFocusFlags(sbn: StatusBarNotification, module: XposedModule) {
+        if (sbn.packageName == "com.android.systemui") return
+        val raw = sbn.notification?.extras?.getString("miui.focus.param") ?: return
+        runCatching {
+            val pv2 = org.json.JSONObject(raw).optJSONObject("param_v2") ?: return
+            val ff = if (pv2.has("islandFirstFloat")) pv2.optBoolean("islandFirstFloat") else null
+            val ef = if (pv2.has("enableFloat")) pv2.optBoolean("enableFloat") else null
+            log(module) { "lab-focus pkg=${sbn.packageName} id=${sbn.id} firstFloat=$ff enableFloat=$ef" }
+        }
     }
 
     private fun findMethod(clazz: Class<*>, name: String, vararg paramTypes: Class<*>): Method {

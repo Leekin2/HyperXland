@@ -1,10 +1,7 @@
 package io.github.leekin2.xhyperisland.compose.page.home
 
-import android.content.Context
-import android.provider.Settings
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,11 +34,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -54,120 +47,108 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
 import io.github.leekin2.xhyperisland.R
 import io.github.leekin2.xhyperisland.compose.component.LimitedFontScale
-import io.github.leekin2.xhyperisland.compose.component.LocalPageActive
 import io.github.leekin2.xhyperisland.compose.component.LocalWallpaperCardBackdrop
+import io.github.leekin2.xhyperisland.compose.component.imageVector
+import io.github.leekin2.xhyperisland.compose.page.settings.appearance.IslandLook
 import io.github.leekin2.xhyperisland.compose.theme.isDarkTheme
-import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Next
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import kotlin.math.roundToInt
+
+@Composable
+internal fun HomeStatusPill(
+    kind: HomeStatusKind,
+    modifier: Modifier = Modifier,
+) {
+    if (kind == HomeStatusKind.Unknown) return
+    val isDark = isDarkTheme()
+    val (dotColor, bgColor, textColor, labelRes) = when (kind) {
+        HomeStatusKind.Working -> StatusPillPalette(
+            dot = if (isDark) StatusWorkingDotDark else StatusWorkingDotLight,
+            bg = if (isDark) StatusWorkingBgDark else StatusWorkingBgLight,
+            text = if (isDark) StatusWorkingDotDark else StatusWorkingTextLight,
+            labelRes = R.string.home_status_working,
+        )
+        HomeStatusKind.Standby -> StatusPillPalette(
+            dot = StatusStandbyDot,
+            bg = if (isDark) StatusStandbyBgDark else StatusStandbyBgLight,
+            text = if (isDark) StatusStandbyTextDark else StatusStandbyTextLight,
+            labelRes = R.string.home_status_standby,
+        )
+        HomeStatusKind.Inactive -> StatusPillPalette(
+            dot = StatusInactiveDot,
+            bg = if (isDark) StatusInactiveBgDark else StatusInactiveBgLight,
+            text = if (isDark) StatusInactiveTextDark else StatusInactiveTextLight,
+            labelRes = R.string.home_status_inactive,
+        )
+        HomeStatusKind.Unknown -> return
+    }
+    LimitedFontScale(PILL_MAX_FONT_SCALE) {
+        Row(
+            modifier = modifier
+                .clip(CircleShape)
+                .background(bgColor, CircleShape)
+                .padding(horizontal = 11.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor, CircleShape),
+            )
+            Text(
+                text = stringResource(labelRes),
+                color = textColor,
+                style = MiuixTheme.textStyles.footnote1,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeStageCard(
     decision: HomeStatusDecision,
+    look: IslandLook,
+    lookLabel: String,
+    appsPreview: HomeAppsPreview,
+    appIcons: Map<String, ImageBitmap?>,
+    onOpenApps: () -> Unit,
     onSendTest: () -> Unit,
     onCustomTest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val isDark = isDarkTheme()
-    val pageActive = LocalPageActive.current
     val hasGlassWallpaper = LocalWallpaperCardBackdrop.current != null
-    val animEnabled = remember(context) { isAnimatorEnabled(context) }
-
-    var introPlayed by rememberSaveable { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
     val isWorking = decision.kind == HomeStatusKind.Working
-
-    val introProgress = remember { Animatable(if (!animEnabled || introPlayed) 1f else 0f) }
-    val expandProgress = remember { Animatable(0f) }
-
-    LaunchedEffect(pageActive, isWorking, animEnabled) {
-        if (!isWorking) {
-            expanded = false
-            expandProgress.snapTo(0f)
-            return@LaunchedEffect
-        }
-        if (!pageActive) {
-            expanded = false
-            expandProgress.snapTo(0f)
-            return@LaunchedEffect
-        }
-        if (!introPlayed) {
-            introPlayed = true
-            if (animEnabled) {
-                introProgress.snapTo(0f)
-                delay(INTRO_START_DELAY_MS)
-                introProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
-                )
-            } else {
-                introProgress.snapTo(1f)
-            }
-        } else if (introProgress.value < 1f) {
-            introProgress.snapTo(1f)
-        }
-    }
-
-    LaunchedEffect(pageActive, expanded, animEnabled) {
-        if (!pageActive) {
-            expanded = false
-            expandProgress.snapTo(0f)
-            return@LaunchedEffect
-        }
-        if (expanded) {
-            if (animEnabled) {
-                expandProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
-                )
-            } else {
-                expandProgress.snapTo(1f)
-            }
-            delay(EXPANDED_HOLD_MS)
-            expanded = false
-        } else {
-            if (animEnabled) {
-                expandProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-                )
-            } else {
-                expandProgress.snapTo(0f)
-            }
-        }
-    }
-
-    fun triggerTry() {
-        if (expanded) return
-        expanded = true
-        onSendTest()
-    }
+    var expanded by rememberSaveable { mutableStateOf(true) }
 
     val stageStart = if (isDark) StageStartDark else StageStartLight
     val stageEnd = if (isDark) StageEndDark else StageEndLight
     val stageAlpha = if (hasGlassWallpaper) 0.82f else 1f
+    val stageShape = RoundedCornerShape(26.dp)
+    val cardBorderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+
     val statusText = when (decision.kind) {
         HomeStatusKind.Working -> stringResource(R.string.home_status_working)
         HomeStatusKind.Standby -> stringResource(R.string.home_status_standby)
         HomeStatusKind.Inactive -> stringResource(R.string.home_status_inactive)
-        HomeStatusKind.Unknown -> ""
+        HomeStatusKind.Unknown -> stringResource(R.string.app_name)
     }
-    val tryActionLabel = stringResource(R.string.home_stage_action_try)
-    val customTestLabel = stringResource(R.string.custom_test_notification)
-    val cardDescription = if (statusText.isNotEmpty()) statusText else stringResource(R.string.app_name)
-    val stageShape = RoundedCornerShape(28.dp)
-    val cardBorderColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 196.dp)
             .clip(stageShape)
             .background(
                 Brush.linearGradient(
@@ -177,41 +158,31 @@ internal fun HomeStageCard(
                     ),
                 ),
             )
-            .then(
-                if (hasGlassWallpaper) Modifier.border(0.75.dp, cardBorderColor, stageShape) else Modifier,
-            )
-            .semantics(mergeDescendants = true) {
-                contentDescription = cardDescription
-            }
-            .combinedClickable(
-                enabled = decision.showTestAction,
-                onClickLabel = tryActionLabel,
-                onLongClickLabel = customTestLabel,
-                onClick = ::triggerTry,
-                onLongClick = onCustomTest,
-            ),
+            .border(0.75.dp, cardBorderColor, stageShape)
+            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 196.dp)) {
-            // Decorative phone illustration is hidden from screen readers; the card describes status and actions.
-            StagePhonePreview(
-                isDark = isDark,
-                isWorking = isWorking,
-                introProgress = { introProgress.value },
-                expandProgress = { expandProgress.value },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .align(Alignment.TopCenter)
-                    .clearAndSetSemantics {},
-            )
-            StageStatusFooter(
-                decision = decision,
-                statusText = statusText,
-                fadeColor = stageEnd.copy(alpha = stageAlpha),
-                onTry = ::triggerTry,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
+        StagePhonePreview(
+            isDark = isDark,
+            isWorking = isWorking,
+            look = look,
+            lookLabel = lookLabel,
+            expanded = expanded,
+            onToggleExpand = { expanded = !expanded },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = statusText },
+        )
+
+        StageActionFooter(
+            decision = decision,
+            appsPreview = appsPreview,
+            appIcons = appIcons,
+            isDark = isDark,
+            onOpenApps = onOpenApps,
+            onSendTest = onSendTest,
+            onCustomTest = onCustomTest,
+        )
     }
 }
 
@@ -219,273 +190,439 @@ internal fun HomeStageCard(
 private fun StagePhonePreview(
     isDark: Boolean,
     isWorking: Boolean,
-    introProgress: () -> Float,
-    expandProgress: () -> Float,
+    look: IslandLook,
+    lookLabel: String,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val sender = stringResource(R.string.home_stage_sample_sender)
     val message = stringResource(R.string.home_stage_sample_message)
     val replyLabel = stringResource(R.string.home_stage_sample_reply)
+    val tapHint = stringResource(R.string.home_stage_tap_hint)
     val avatarInitial = remember(sender) {
         sender.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "D"
     }
     val phoneSurface = if (isDark) PhoneSurfaceDark else MiuixTheme.colorScheme.background
-    val phoneBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    val phoneBorder = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
     val statusTextColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val phoneShape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp)
+    val phoneShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
 
     BoxWithConstraints(
-        modifier = modifier.padding(top = 20.dp),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        val phoneWidth = (maxWidth - 32.dp).coerceIn(220.dp, 340.dp)
-        Box(
-            modifier = Modifier
-                .width(phoneWidth)
-                .fillMaxSize(),
-        ) {
-            // Static phone shell stays on its own layer so island animations do not invalidate the drop shadow.
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .then(
-                        if (!isDark) {
-                            Modifier.shadow(
-                                elevation = 8.dp,
-                                shape = phoneShape,
-                                clip = false,
-                                ambientColor = PhoneShadowColor,
-                                spotColor = PhoneShadowColor,
-                            )
-                        } else {
-                            Modifier
-                        },
+        modifier = modifier
+            .then(
+                if (!isDark) {
+                    Modifier.shadow(
+                        elevation = 6.dp,
+                        shape = phoneShape,
+                        clip = false,
+                        ambientColor = PhoneShadowColor,
+                        spotColor = PhoneShadowColor,
                     )
-                    .clip(phoneShape)
-                    .background(phoneSurface, phoneShape)
-                    .border(1.dp, phoneBorder, phoneShape),
+                } else {
+                    Modifier
+                },
             )
-            LimitedFontScale(STAGE_MAX_FONT_SCALE) {
-                // Equal slots keep the pill under the camera; a real Row keeps it off the texts and mirrors in RTL.
-                val sideSlot = with(LocalDensity.current) { STAGE_SIDE_SLOT.toDp() }
+            .clip(phoneShape)
+            .background(phoneSurface, phoneShape)
+            .border(1.dp, phoneBorder, phoneShape)
+            .clickable(
+                role = Role.Button,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleExpand,
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        val narrow = maxWidth < 260.dp
+        LimitedFontScale(STAGE_MAX_FONT_SCALE) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .padding(horizontal = 4.dp)
+                        .clearAndSetSemantics {},
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = SAMPLE_CLOCK,
-                        modifier = Modifier.width(sideSlot),
                         color = statusTextColor,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false,
                     )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isWorking) {
-                            RestingIslandPill(
-                                avatarInitial = avatarInitial,
-                                sender = sender,
-                                message = message,
-                                isDark = isDark,
-                                introProgress = introProgress,
-                                expandProgress = expandProgress,
-                            )
-                        } else {
-                            IdleCompactPill(
-                                isDark = isDark,
-                                expandProgress = expandProgress,
-                            )
-                        }
-                    }
                     Text(
                         text = SAMPLE_BATTERY,
-                        modifier = Modifier.width(sideSlot),
                         color = statusTextColor,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.End,
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
 
-                ExpandedIslandCard(
-                    avatarInitial = avatarInitial,
-                    sender = sender,
-                    message = message,
-                    replyLabel = replyLabel,
-                    isDark = isDark,
-                    cardWidth = (phoneWidth - 24.dp).coerceAtLeast(196.dp),
-                    expandProgress = expandProgress,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 8.dp),
+                if (!isWorking && !expanded) {
+                    IdleCompactPill(isDark = isDark)
+                } else if (expanded) {
+                    ExpandedIslandPreview(
+                        look = look,
+                        isDark = isDark,
+                        narrow = narrow,
+                        avatarInitial = avatarInitial,
+                        sender = sender,
+                        message = message,
+                        replyLabel = replyLabel,
+                    )
+                } else {
+                    CompactIslandPreview(
+                        look = look,
+                        isDark = isDark,
+                        avatarInitial = avatarInitial,
+                        sender = sender,
+                        message = message,
+                    )
+                }
+
+                Text(
+                    text = "$lookLabel · $tapHint",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
     }
 }
 
+private data class IslandSurfaceColors(
+    val background: Color,
+    val border: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val iconRadius: Dp,
+)
+
 @Composable
-private fun IdleCompactPill(
-    isDark: Boolean,
-    expandProgress: () -> Float,
-) {
+private fun islandPreviewColors(look: IslandLook, isDark: Boolean): IslandSurfaceColors {
+    val primary = MiuixTheme.colorScheme.primary
+    return when (look) {
+        IslandLook.SOFT_GLASS -> if (isDark) {
+            IslandSurfaceColors(
+                background = Color(0xD92B3447),
+                border = Color.White.copy(alpha = 0.24f),
+                primaryText = Color.White,
+                secondaryText = Color(0xFFCED5E2),
+                iconRadius = 18.dp,
+            )
+        } else {
+            IslandSurfaceColors(
+                background = Color(0xF2F7FAFF),
+                border = Color(0x24143266),
+                primaryText = Color(0xFF11141A),
+                secondaryText = Color(0xFF5A6373),
+                iconRadius = 18.dp,
+            )
+        }
+        IslandLook.IOS -> IslandSurfaceColors(
+            background = Color(0xFF0A0C10),
+            border = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f),
+            primaryText = Color.White,
+            secondaryText = IslandSecondaryText,
+            iconRadius = 18.dp,
+        )
+        IslandLook.OWN -> IslandSurfaceColors(
+            background = Color(0xFF0C0E14),
+            border = primary.copy(alpha = 0.7f),
+            primaryText = Color.White,
+            secondaryText = IslandSecondaryText,
+            iconRadius = 12.dp,
+        )
+        IslandLook.HYPEROS -> IslandSurfaceColors(
+            background = Color(0xFF0A0C10),
+            border = if (isDark) DarkPillBorder else Color.Black.copy(alpha = 0.10f),
+            primaryText = Color.White,
+            secondaryText = IslandSecondaryText,
+            iconRadius = 8.dp,
+        )
+    }
+}
+
+@Composable
+private fun IdleCompactPill(isDark: Boolean) {
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                alpha = (1f - expandProgress() * 2.2f).coerceIn(0f, 1f)
-            }
-            .width(96.dp)
-            .height(32.dp)
+            .width(104.dp)
+            .height(34.dp)
             .clip(CircleShape)
             .background(Color.Black, CircleShape)
-            .then(
-                if (isDark) Modifier.border(1.dp, DarkPillBorder, CircleShape) else Modifier,
-            ),
+            .then(if (isDark) Modifier.border(1.dp, DarkPillBorder, CircleShape) else Modifier),
     )
 }
 
 @Composable
-private fun RestingIslandPill(
+private fun CompactIslandPreview(
+    look: IslandLook,
+    isDark: Boolean,
     avatarInitial: String,
     sender: String,
     message: String,
-    isDark: Boolean,
-    introProgress: () -> Float,
-    expandProgress: () -> Float,
 ) {
-    Box(
+    val colors = islandPreviewColors(look, isDark)
+    val pillHeight = if (look == IslandLook.HYPEROS) 34.dp else 40.dp
+    Row(
         modifier = Modifier
-            .graphicsLayer {
-                alpha = (1f - expandProgress() * 2.2f).coerceIn(0f, 1f)
-            }
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                val minCompactPx = COMPACT_PILL_WIDTH.roundToPx().coerceAtMost(constraints.maxWidth)
-                val fullWidth = placeable.width.coerceAtLeast(minCompactPx)
-                val progress = introProgress().coerceIn(0f, 1.08f)
-                val currentWidth = lerp(minCompactPx.toFloat(), fullWidth.toFloat(), progress)
-                    .roundToInt()
-                    .coerceIn(minCompactPx, constraints.maxWidth)
-                layout(currentWidth, placeable.height) {
-                    placeable.place((currentWidth - placeable.width) / 2, 0)
-                }
-            }
-            .height(32.dp)
+            .fillMaxWidth(0.9f)
+            .height(pillHeight)
             .clip(CircleShape)
-            .background(Color.Black, CircleShape)
-            .then(
-                if (isDark) Modifier.border(1.dp, DarkPillBorder, CircleShape) else Modifier,
-            )
-            .padding(start = 5.dp, end = 12.dp),
-        contentAlignment = Alignment.CenterStart,
+            .background(colors.background, CircleShape)
+            .border(1.dp, colors.border, CircleShape)
+            .padding(start = 6.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.graphicsLayer {
-                alpha = ((introProgress() - 0.25f) / 0.75f).coerceIn(0f, 1f)
-            },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SampleAvatar(initial = avatarInitial, size = 22.dp, fontSizeSp = 11f)
-            Spacer(Modifier.width(7.dp))
+        SampleAvatar(
+            initial = avatarInitial,
+            size = 24.dp,
+            cornerRadius = if (look == IslandLook.HYPEROS) 7.dp else 12.dp,
+            fontSizeSp = 11f,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = sender,
+            color = colors.primaryText,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = message,
+            color = colors.secondaryText,
+            fontSize = 12.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ExpandedIslandPreview(
+    look: IslandLook,
+    isDark: Boolean,
+    narrow: Boolean,
+    avatarInitial: String,
+    sender: String,
+    message: String,
+    replyLabel: String,
+) {
+    val colors = islandPreviewColors(look, isDark)
+    val cardShape = RoundedCornerShape(if (look == IslandLook.HYPEROS) 18.dp else 22.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(colors.background, cardShape)
+            .border(1.dp, colors.border, cardShape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SampleAvatar(
+            initial = avatarInitial,
+            size = 34.dp,
+            cornerRadius = colors.iconRadius,
+            fontSizeSp = 14f,
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = sender,
-                color = Color.White,
-                fontSize = 12.sp,
+                color = colors.primaryText,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(10.dp))
             Text(
                 text = message,
-                color = IslandSecondaryText,
+                color = colors.secondaryText,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
+        }
+        if (!narrow) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.primary)
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = replyLabel,
+                    color = MiuixTheme.colorScheme.onPrimary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StageActionFooter(
+    decision: HomeStatusDecision,
+    appsPreview: HomeAppsPreview,
+    appIcons: Map<String, ImageBitmap?>,
+    isDark: Boolean,
+    onOpenApps: () -> Unit,
+    onSendTest: () -> Unit,
+    onCustomTest: () -> Unit,
+) {
+    val hasApps = appsPreview.count > 0
+    val appsLabel = if (hasApps) {
+        pluralStringResource(R.plurals.home_apps_count, appsPreview.count, appsPreview.count)
+    } else {
+        stringResource(R.string.home_apps_empty_title)
+    }
+    val chipBg = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.72f)
+    val chipBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val tryActionLabel = stringResource(R.string.home_stage_action_try)
+    val customTestLabel = stringResource(R.string.custom_test_notification)
+
+    LimitedFontScale(FOOTER_MAX_FONT_SCALE) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onOpenApps)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(chipBg, CircleShape)
+                        .border(0.75.dp, chipBorder, CircleShape)
+                        .padding(
+                            start = if (hasApps && appsPreview.previewPackages.isNotEmpty()) 6.dp else 12.dp,
+                            end = 10.dp,
+                            top = 6.dp,
+                            bottom = 6.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (hasApps && appsPreview.previewPackages.isNotEmpty()) {
+                        CompactStackedAppIcons(
+                            packages = appsPreview.previewPackages,
+                            icons = appIcons,
+                        )
+                    }
+                    Text(
+                        text = appsLabel,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        style = MiuixTheme.textStyles.body2,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Next.imageVector,
+                        contentDescription = null,
+                        modifier = Modifier.size(width = 8.dp, height = 13.dp),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    )
+                }
+            }
+
+            if (decision.showTestAction) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .combinedClickable(
+                            role = Role.Button,
+                            onClickLabel = tryActionLabel,
+                            onLongClickLabel = customTestLabel,
+                            onClick = onSendTest,
+                            onLongClick = onCustomTest,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MiuixTheme.colorScheme.primary, CircleShape)
+                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_try),
+                            color = MiuixTheme.colorScheme.onPrimary,
+                            style = MiuixTheme.textStyles.body2,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ExpandedIslandCard(
-    avatarInitial: String,
-    sender: String,
-    message: String,
-    replyLabel: String,
-    isDark: Boolean,
-    cardWidth: Dp,
-    expandProgress: () -> Float,
-    modifier: Modifier = Modifier,
+private fun CompactStackedAppIcons(
+    packages: List<String>,
+    icons: Map<String, ImageBitmap?>,
 ) {
-    val cardShape = RoundedCornerShape(26.dp)
+    val borderColor = MiuixTheme.colorScheme.surfaceContainer
+    val placeholderColor = MiuixTheme.colorScheme.secondaryContainer
+    val iconShape = RoundedCornerShape(7.dp)
     Row(
-        modifier = modifier
-            .width(cardWidth)
-            .graphicsLayer {
-                val p = expandProgress().coerceIn(0f, 1.08f)
-                alpha = p.coerceIn(0f, 1f)
-                scaleX = lerp(0.72f, 1f, p)
-                scaleY = lerp(0.55f, 1f, p)
-                transformOrigin = TransformOrigin(0.5f, 0f)
-            }
-            .clip(cardShape)
-            .background(Color.Black, cardShape)
-            .then(
-                if (isDark) Modifier.border(1.dp, DarkPillBorder, cardShape) else Modifier,
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy((-6).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SampleAvatar(initial = avatarInitial, size = 36.dp, fontSizeSp = 15f)
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = sender,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = message,
-                color = IslandSecondaryText,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(ReplyChipBackground)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = replyLabel,
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-            )
+        packages.forEach { pkg ->
+            val bitmap = icons[pkg]
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .border(1.5.dp, borderColor, iconShape)
+                    .padding(1.5.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(placeholderColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
     }
 }
@@ -494,15 +631,17 @@ private fun ExpandedIslandCard(
 private fun SampleAvatar(
     initial: String,
     size: Dp,
+    cornerRadius: Dp,
     fontSizeSp: Float,
 ) {
+    val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = Modifier
             .size(size)
-            .clip(CircleShape)
+            .clip(shape)
             .background(
                 Brush.linearGradient(listOf(AvatarStart, AvatarEnd)),
-                CircleShape,
+                shape,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -517,105 +656,41 @@ private fun SampleAvatar(
     }
 }
 
-@Composable
-private fun StageStatusFooter(
-    decision: HomeStatusDecision,
-    statusText: String,
-    fadeColor: Color,
-    onTry: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val dotColor = when (decision.kind) {
-        HomeStatusKind.Working -> StatusWorkingDot
-        HomeStatusKind.Standby -> StatusStandbyDot
-        HomeStatusKind.Inactive -> StatusInactiveDot
-        HomeStatusKind.Unknown -> Color.Transparent
-    }
-    LimitedFontScale(FOOTER_MAX_FONT_SCALE) {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.35f to fadeColor,
-                        1f to fadeColor,
-                    ),
-                )
-                .padding(start = 20.dp, end = 8.dp, top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (decision.kind != HomeStatusKind.Unknown) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(dotColor, CircleShape),
-                )
-                Spacer(Modifier.width(9.dp))
-                Text(
-                    text = statusText,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    style = MiuixTheme.textStyles.headline1,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (decision.showTestAction) {
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(
-                                role = Role.Button,
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onTry,
-                            )
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.home_try),
-                            color = MiuixTheme.colorScheme.primary,
-                            style = MiuixTheme.textStyles.headline1,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun isAnimatorEnabled(context: Context): Boolean = runCatching {
-    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-}.getOrDefault(true)
+private data class StatusPillPalette(
+    val dot: Color,
+    val bg: Color,
+    val text: Color,
+    val labelRes: Int,
+)
 
 private const val SAMPLE_CLOCK = "09:41"
 private const val SAMPLE_BATTERY = "92"
-private const val INTRO_START_DELAY_MS = 150L
-private const val EXPANDED_HOLD_MS = 2_200L
 private const val STAGE_MAX_FONT_SCALE = 1.15f
 private const val FOOTER_MAX_FONT_SCALE = 1.35f
-private val STAGE_SIDE_SLOT = 36.sp
-private val COMPACT_PILL_WIDTH = 92.dp
+private const val PILL_MAX_FONT_SCALE = 1.35f
 
-private val StageStartLight = Color(0xFFE6ECF9)
-private val StageEndLight = Color(0xFFF2EFFB)
-private val StageStartDark = Color(0xFF1A2130)
-private val StageEndDark = Color(0xFF211C30)
-private val PhoneSurfaceDark = Color(0xFF15171C)
-private val PhoneShadowColor = Color(0x281E2850)
+private val StageStartLight = Color(0xFFDCE7FF)
+private val StageEndLight = Color(0xFFECE9FE)
+private val StageStartDark = Color(0xFF162038)
+private val StageEndDark = Color(0xFF1E1832)
+private val PhoneSurfaceDark = Color(0xFF0F1116)
+private val PhoneShadowColor = Color(0x221E2850)
 private val DarkPillBorder = Color(0xFF2C2E33)
 private val IslandSecondaryText = Color(0xFFB9BDC4)
-private val ReplyChipBackground = Color(0xFF24262B)
-private val AvatarStart = Color(0xFF7DD3A8)
-private val AvatarEnd = Color(0xFF2EA36B)
-private val StatusWorkingDot = Color(0xFF21B35B)
+private val AvatarStart = Color(0xFF6CE0A7)
+private val AvatarEnd = Color(0xFF1E9E63)
+private val StatusWorkingDotLight = Color(0xFF1FB155)
+private val StatusWorkingDotDark = Color(0xFF2BD469)
+private val StatusWorkingTextLight = Color(0xFF127A3B)
+private val StatusWorkingBgLight = Color(0x221FB155)
+private val StatusWorkingBgDark = Color(0x282BD469)
 private val StatusStandbyDot = Color(0xFFF0A020)
+private val StatusStandbyTextLight = Color(0xFF9A5B00)
+private val StatusStandbyTextDark = Color(0xFFFFCA6B)
+private val StatusStandbyBgLight = Color(0x24F0A020)
+private val StatusStandbyBgDark = Color(0x29F0A020)
 private val StatusInactiveDot = Color(0xFFE5484D)
+private val StatusInactiveTextLight = Color(0xFFB4232C)
+private val StatusInactiveTextDark = Color(0xFFFF8086)
+private val StatusInactiveBgLight = Color(0x20E5484D)
+private val StatusInactiveBgDark = Color(0x29E5484D)

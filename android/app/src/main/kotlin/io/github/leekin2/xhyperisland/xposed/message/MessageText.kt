@@ -57,7 +57,7 @@ object MessageText {
         "com.whatsapp.w4b",
     )
 
-    private const val WECHAT_PACKAGE = "com.tencent.mm"
+    internal const val WECHAT_PACKAGE = "com.tencent.mm"
 
     /** Larger numbers in a group name are more likely a year, as in "Lise (2005 mezunları)". */
     private const val MAX_COUNTER_DIGITS = 3
@@ -265,6 +265,24 @@ object MessageText {
         val digits = text.takeWhile { it in '0'..'9' }
         if (digits.length !in 1..MAX_COUNTER_DIGITS) return null
         return digits.toInt().takeIf { it > 1 }
+    }
+
+    /**
+     * Parses WeChat's explicit unread counter prefix `"[N条]..."` (where N >= 2 and real text follows).
+     * Returns null for ordinary numbers at the start of a message.
+     */
+    fun weChatLeadingCount(value: String?): Int? {
+        val text = clean(value)
+        if (text.length < 4 || text[0] != '[') return null
+        var i = 1
+        while (i < text.length && Character.isDigit(text[i]) && i - 1 <= MAX_COUNTER_DIGITS) {
+            i++
+        }
+        val digits = i - 1
+        if (digits !in 1..MAX_COUNTER_DIGITS) return null
+        if (i + 1 >= text.length || text[i] != '\u6761' || text[i + 1] != ']') return null
+        if (clean(text.substring(i + 2)).isEmpty()) return null
+        return text.substring(1, i).toIntOrNull()?.takeIf { it > 1 }
     }
 
     /**

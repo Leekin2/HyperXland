@@ -87,6 +87,7 @@ import io.github.leekin2.xhyperisland.pet.PetModelsPage
 import io.github.leekin2.xhyperisland.compose.page.SettingsPage
 import io.github.leekin2.xhyperisland.compose.page.settings.AboutInfoPage
 import io.github.leekin2.xhyperisland.compose.page.settings.AdvancedSettingsPage
+import io.github.leekin2.xhyperisland.compose.page.settings.HelpSettingsPage
 import io.github.leekin2.xhyperisland.compose.page.settings.HideBehaviorPage
 import io.github.leekin2.xhyperisland.compose.page.settings.appearance.AppearancePage
 import io.github.leekin2.xhyperisland.compose.page.settings.appearance.SoftGlassSceneBrightnessPage
@@ -115,6 +116,7 @@ import io.github.leekin2.xhyperisland.compose.page.settings.extensions.FaceUnloc
 import io.github.leekin2.xhyperisland.compose.page.settings.extensions.HeartRateIslandPage
 import io.github.leekin2.xhyperisland.compose.page.settings.extensions.HookExtensionDetail
 import io.github.leekin2.xhyperisland.compose.page.settings.extensions.HookExtensionPage
+import io.github.leekin2.xhyperisland.compose.page.settings.extensions.HotspotIslandPage
 import io.github.leekin2.xhyperisland.compose.page.settings.extensions.homeassistant.HomeAssistantPage
 import io.github.leekin2.xhyperisland.compose.page.settings.extensions.LockscreenNegativePage
 import io.github.leekin2.xhyperisland.compose.page.settings.extensions.MusicIslandSpectrumPage
@@ -207,6 +209,8 @@ internal fun HyperIslandApp(
     var nestedSettingsDetail by remember { mutableStateOf<SettingsDetail?>(null) }
     var renderedNestedSettingsDetail by remember { mutableStateOf<SettingsDetail?>(null) }
     var onboardingFromNested by remember { mutableStateOf(false) }
+    var referencesFromNested by remember { mutableStateOf(false) }
+    var themeSubFromNested by remember { mutableStateOf<ThemeSubpage?>(null) }
     val advancedListState = rememberLazyListState()
     val moreIslandsListState = rememberLazyListState()
     val toastAppsListState = rememberLazyListState()
@@ -241,7 +245,8 @@ internal fun HyperIslandApp(
         visibleChannelEditor != null || (visibleChannelApp != null && batchChannelTarget != null) ||
         extensionDetail != null || nestedSettingsDetail != null
     val extensionSubDetailShown = (extensionSubDetail != null && !moreIslandDetailShown) ||
-        nestedPetModelsShown || onboardingFromNested || toastSubInLayer3
+        nestedPetModelsShown || onboardingFromNested || referencesFromNested ||
+        themeSubFromNested != null || toastSubInLayer3
     val detailNavigationState = rememberPredictiveNavigationLayerState()
     val nestedNavigationState = rememberPredictiveNavigationLayerState()
     val extensionNavigationState = rememberPredictiveNavigationLayerState()
@@ -310,6 +315,8 @@ internal fun HyperIslandApp(
         detailParent = null
         nestedSettingsDetail = null
         onboardingFromNested = false
+        referencesFromNested = false
+        themeSubFromNested = null
         visibleDetail = detail
         detailShown = true
     }
@@ -443,6 +450,8 @@ internal fun HyperIslandApp(
         extensionSubDetail = null
         nestedSettingsDetail = null
         onboardingFromNested = false
+        referencesFromNested = false
+        themeSubFromNested = null
         toastFromChannelShown = false
         detailShown = false
         themeSubpageShown = false
@@ -482,6 +491,8 @@ internal fun HyperIslandApp(
             detailParent = null
             nestedSettingsDetail = null
             onboardingFromNested = false
+            referencesFromNested = false
+            themeSubFromNested = null
             batchChannelTarget = null
             batchToastPackages = null
         },
@@ -507,6 +518,8 @@ internal fun HyperIslandApp(
             petModelsShown = false
             nestedSettingsDetail = null
             onboardingFromNested = false
+            referencesFromNested = false
+            themeSubFromNested = null
             visibleChannelEditor = null
             visibleToastApp = null
             batchToastPackages = null
@@ -525,6 +538,8 @@ internal fun HyperIslandApp(
             extensionSubDetail = null
             if (nestedSettingsDetail != null) petModelsShown = false
             onboardingFromNested = false
+            referencesFromNested = false
+            themeSubFromNested = null
             visibleToastApp = null
             batchToastPackages = null
         },
@@ -573,6 +588,7 @@ internal fun HyperIslandApp(
                             ) {
                             when (destinations.getOrNull(page)) {
                                 RootDestination.Home -> HomePage(
+                                    prefs = prefs,
                                     state = homeOverviewState,
                                     isActive = pagerState.settledPage == page,
                                     onOpenApps = {
@@ -735,9 +751,6 @@ internal fun HyperIslandApp(
                                 SettingsDetail.HomeAssistant -> HomeAssistantPage(prefs, ::closeDetail)
                                 SettingsDetail.General -> GeneralSettingsPage(
                                     prefs = prefs,
-                                    onOpenOnboarding = {
-                                        visibleDetail = SettingsDetail.Onboarding
-                                    },
                                     onBack = ::closeDetail,
                                 )
                                 SettingsDetail.CatDen -> CatDenPage(
@@ -749,7 +762,12 @@ internal fun HyperIslandApp(
                                 )
                                 SettingsDetail.Other -> IslandOtherPage(
                                     prefs = prefs,
+                                    onOpenFilterRules = { openNestedSettingsDetail(SettingsDetail.FilterRules) },
                                     onOpenHideBehavior = { openNestedSettingsDetail(SettingsDetail.HideBehavior) },
+                                    onBack = ::closeDetail,
+                                )
+                                SettingsDetail.Help -> HelpSettingsPage(
+                                    onOpenDetail = ::openNestedSettingsDetail,
                                     onBack = ::closeDetail,
                                 )
                                 SettingsDetail.References -> ReferencesPage(prefs, ::closeDetail)
@@ -798,6 +816,9 @@ internal fun HyperIslandApp(
                                 SettingsDetail.Onboarding -> OnboardingPage(
                                     prefs = prefs,
                                     showCloseButton = true,
+                                    fromSettings = true,
+                                    startInRecommended = true,
+                                    onOpenStatusReport = { openSettingsDetail(SettingsDetail.StatusReport) },
                                     onFinished = ::closeDetail,
                                 )
                                 SettingsDetail.About -> AboutInfoPage(
@@ -894,9 +915,15 @@ internal fun HyperIslandApp(
                                         prefs = prefs,
                                         isActive = nestedDetailShown && !extensionSubDetailShown,
                                         petPreviewPaused = nestedPetModelsShown,
+                                        isCheckingUpdate = isCheckingUpdate,
                                         toastAppsListState = toastAppsListState,
                                         onManagePetModels = ::openPetModels,
                                         onOpenOnboarding = { onboardingFromNested = true },
+                                        onOpenStatusReport = { openSettingsDetail(SettingsDetail.StatusReport) },
+                                        onOpenReferences = { referencesFromNested = true },
+                                        onCheckUpdate = { requestUpdateCheck(showUpToDate = true) },
+                                        onOpenThemeBlur = { themeSubFromNested = ThemeSubpage.BlurEffects },
+                                        onOpenThemeWallpaper = { themeSubFromNested = ThemeSubpage.Wallpaper },
                                         onOpenToastApp = { app ->
                                             batchToastPackages = null
                                             visibleToastApp = app
@@ -969,8 +996,28 @@ internal fun HyperIslandApp(
                             OnboardingPage(
                                 prefs = prefs,
                                 showCloseButton = true,
+                                fromSettings = true,
+                                startInRecommended = true,
+                                onOpenStatusReport = { openSettingsDetail(SettingsDetail.StatusReport) },
                                 onFinished = { onboardingFromNested = false },
                             )
+                        } else if (referencesFromNested) {
+                            ReferencesPage(
+                                prefs = prefs,
+                                onBack = { referencesFromNested = false },
+                            )
+                        } else if (themeSubFromNested != null) {
+                            when (themeSubFromNested) {
+                                ThemeSubpage.BlurEffects -> BlurEffectSettingsPage(
+                                    prefs = prefs,
+                                    onBack = { themeSubFromNested = null },
+                                )
+                                ThemeSubpage.Wallpaper -> WallpaperSettingsPage(
+                                    prefs = prefs,
+                                    onBack = { themeSubFromNested = null },
+                                )
+                                null -> Unit
+                            }
                         } else if (toastSubInLayer3 && visibleToastApp != null) {
                             ToastSettingsPage(
                                 app = visibleToastApp!!,
@@ -1033,14 +1080,21 @@ private fun NestedSettingsDetailPage(
     prefs: FlutterPrefsRepository,
     isActive: Boolean,
     petPreviewPaused: Boolean,
+    isCheckingUpdate: Boolean,
     toastAppsListState: androidx.compose.foundation.lazy.LazyListState,
     onManagePetModels: () -> Unit,
     onOpenOnboarding: () -> Unit,
+    onOpenStatusReport: () -> Unit,
+    onOpenReferences: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onOpenThemeBlur: () -> Unit,
+    onOpenThemeWallpaper: () -> Unit,
     onOpenToastApp: (InstalledApp) -> Unit,
     onOpenBatchToast: (Set<String>) -> Unit,
     onBack: () -> Unit,
 ) {
     when (detail) {
+        SettingsDetail.FilterRules -> FilterRulesPage(prefs, onBack)
         SettingsDetail.HideBehavior -> HideBehaviorPage(prefs, onBack)
         SettingsDetail.KeepIsland -> KeepIslandPage(prefs, onBack)
         SettingsDetail.CatDen -> CatDenPage(
@@ -1050,6 +1104,28 @@ private fun NestedSettingsDetailPage(
             onManageModels = onManagePetModels,
         )
         SettingsDetail.HomeAssistant -> HomeAssistantPage(prefs, onBack)
+        SettingsDetail.Theme -> ThemeSettingsPage(
+            prefs = prefs,
+            onBack = onBack,
+            onOpenBlurSettings = onOpenThemeBlur,
+            onOpenWallpaper = onOpenThemeWallpaper,
+        )
+        SettingsDetail.BackupRestore -> BackupRestorePage(onBack)
+        SettingsDetail.Onboarding -> OnboardingPage(
+            prefs = prefs,
+            showCloseButton = true,
+            fromSettings = true,
+            startInRecommended = true,
+            onOpenStatusReport = onOpenStatusReport,
+            onFinished = onBack,
+        )
+        SettingsDetail.StatusReport -> StatusReportPage(prefs, onBack)
+        SettingsDetail.About -> AboutInfoPage(
+            isCheckingUpdate = isCheckingUpdate,
+            onCheckUpdate = onCheckUpdate,
+            onOpenReferences = onOpenReferences,
+            onBack = onBack,
+        )
         SettingsDetail.DefaultConfig -> DefaultConfigPage(prefs, onBack)
         SettingsDetail.AiConfig -> AiConfigPage(prefs, onBack)
         SettingsDetail.ToastApps -> ToastAppsPage(
@@ -1063,7 +1139,6 @@ private fun NestedSettingsDetailPage(
         SettingsDetail.Preset -> PresetConfigPage(prefs, onBack)
         SettingsDetail.General -> GeneralSettingsPage(
             prefs = prefs,
-            onOpenOnboarding = onOpenOnboarding,
             onBack = onBack,
         )
         SettingsDetail.DebugTools -> DebugToolsPage(prefs, onBack)
@@ -1082,10 +1157,12 @@ private fun ExtensionSubDetailPage(
         ExtensionSettingsDetail.Bluetooth -> BluetoothIslandPage(prefs, onBack)
         ExtensionSettingsDetail.HeartRate -> HeartRateIslandPage(prefs, onBack)
         ExtensionSettingsDetail.Charge -> ChargeIslandPage(prefs, onBack)
+        ExtensionSettingsDetail.Hotspot -> HotspotIslandPage(prefs, onBack)
         ExtensionSettingsDetail.FaceUnlock -> FaceUnlockIslandPage(prefs, onBack)
         ExtensionSettingsDetail.LockscreenNegativePage -> LockscreenNegativePage(prefs, onBack)
         ExtensionSettingsDetail.MusicIslandSpectrum -> MusicIslandSpectrumPage(prefs, onBack)
         ExtensionSettingsDetail.PrivacyIsland -> PrivacyIslandPage(prefs, onBack)
+        ExtensionSettingsDetail.ScreenRecorder -> ScreenRecorderHookPage(prefs, onBack)
         null -> Unit
     }
 }

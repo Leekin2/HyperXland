@@ -23,12 +23,37 @@ class OnboardingFlowTest {
         assertTrue(missingOnboardingRequirements(status).isEmpty())
         assertEquals(
             listOf(OnboardingStepKind.Welcome, OnboardingStepKind.Apps, OnboardingStepKind.Ready),
-            onboardingSteps(status),
+            onboardingSteps(status, OnboardingMode.Manual),
         )
-        assertEquals(OnboardingStepKind.Apps, nextOnboardingStep(OnboardingStepKind.Welcome, status))
-        assertEquals(OnboardingStepKind.Ready, nextOnboardingStep(OnboardingStepKind.Apps, status))
-        assertNull(nextOnboardingStep(OnboardingStepKind.Ready, status))
-        assertEquals(OnboardingStepKind.Welcome, previousOnboardingStep(OnboardingStepKind.Apps, status))
+        assertEquals(OnboardingStepKind.Apps, nextOnboardingStep(OnboardingStepKind.Welcome, status, OnboardingMode.Manual))
+        assertEquals(OnboardingStepKind.Ready, nextOnboardingStep(OnboardingStepKind.Apps, status, OnboardingMode.Manual))
+        assertNull(nextOnboardingStep(OnboardingStepKind.Ready, status, OnboardingMode.Manual))
+        assertEquals(OnboardingStepKind.Welcome, previousOnboardingStep(OnboardingStepKind.Apps, status, OnboardingMode.Manual))
+    }
+
+    @Test
+    fun recommendedModeRoutesThroughSingleRecommendedStep() {
+        val status = healthyStatus()
+        assertEquals(
+            listOf(OnboardingStepKind.Welcome, OnboardingStepKind.Recommended, OnboardingStepKind.Ready),
+            onboardingSteps(status, OnboardingMode.Recommended),
+        )
+        assertEquals(
+            OnboardingStepKind.Recommended,
+            nextOnboardingStep(OnboardingStepKind.Welcome, status, OnboardingMode.Recommended),
+        )
+        assertEquals(
+            OnboardingStepKind.Ready,
+            nextOnboardingStep(OnboardingStepKind.Recommended, status, OnboardingMode.Recommended),
+        )
+        assertEquals(
+            OnboardingStepKind.Recommended,
+            previousOnboardingStep(OnboardingStepKind.Ready, status, OnboardingMode.Recommended),
+        )
+        assertEquals(
+            OnboardingStepKind.Welcome,
+            previousOnboardingStep(OnboardingStepKind.Recommended, status, OnboardingMode.Recommended),
+        )
     }
 
     @Test
@@ -59,11 +84,22 @@ class OnboardingFlowTest {
                 OnboardingStepKind.Apps,
                 OnboardingStepKind.Ready,
             ),
-            onboardingSteps(status),
+            onboardingSteps(status, OnboardingMode.Manual),
         )
-        assertEquals(OnboardingStepKind.Requirements, nextOnboardingStep(OnboardingStepKind.Welcome, status))
-        assertEquals(OnboardingStepKind.Apps, nextOnboardingStep(OnboardingStepKind.Requirements, status))
-        assertEquals(OnboardingStepKind.Requirements, previousOnboardingStep(OnboardingStepKind.Apps, status))
+        assertEquals(
+            listOf(
+                OnboardingStepKind.Welcome,
+                OnboardingStepKind.Requirements,
+                OnboardingStepKind.Recommended,
+                OnboardingStepKind.Ready,
+            ),
+            onboardingSteps(status, OnboardingMode.Recommended),
+        )
+        assertEquals(OnboardingStepKind.Requirements, nextOnboardingStep(OnboardingStepKind.Welcome, status, OnboardingMode.Manual))
+        assertEquals(OnboardingStepKind.Apps, nextOnboardingStep(OnboardingStepKind.Requirements, status, OnboardingMode.Manual))
+        assertEquals(OnboardingStepKind.Recommended, nextOnboardingStep(OnboardingStepKind.Requirements, status, OnboardingMode.Recommended))
+        assertEquals(OnboardingStepKind.Requirements, previousOnboardingStep(OnboardingStepKind.Apps, status, OnboardingMode.Manual))
+        assertEquals(OnboardingStepKind.Requirements, previousOnboardingStep(OnboardingStepKind.Recommended, status, OnboardingMode.Recommended))
     }
 
     @Test
@@ -115,7 +151,8 @@ class OnboardingFlowTest {
     @Test
     fun leavingRequirementsStillNavigatesCleanlyAfterIssuesAreFixed() {
         val fixed = healthyStatus()
-        assertEquals(OnboardingStepKind.Apps, nextOnboardingStep(OnboardingStepKind.Requirements, fixed))
+        assertEquals(OnboardingStepKind.Apps, nextOnboardingStep(OnboardingStepKind.Requirements, fixed, OnboardingMode.Manual))
+        assertEquals(OnboardingStepKind.Recommended, nextOnboardingStep(OnboardingStepKind.Requirements, fixed, OnboardingMode.Recommended))
         assertEquals(OnboardingStepKind.Welcome, previousOnboardingStep(OnboardingStepKind.Requirements, fixed))
     }
 }

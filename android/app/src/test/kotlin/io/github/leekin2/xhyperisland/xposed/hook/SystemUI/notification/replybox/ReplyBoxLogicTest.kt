@@ -267,7 +267,7 @@ class ReplyBoxLogicTest {
             availablePx = 340,
             density = 1f,
         )
-        assertEquals(6, tightH)
+        assertEquals(4, tightH)
         assertEquals(4, tightGap)
 
         assertEquals(

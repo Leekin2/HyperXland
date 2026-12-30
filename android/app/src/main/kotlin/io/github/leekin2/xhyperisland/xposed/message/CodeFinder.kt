@@ -75,7 +75,7 @@ object CodeFinder {
     /** "Posta kodu", "error code", "QRコード": a code, but not one to type in. Word before the keyword. */
     private val OTHER_CODE_BEFORE = words(
         "qr", "bar", "zip", "postal", "post", "area", "country", "error", "status", "source", "dress",
-        "product", "stock", "color", "colour", "customer", "sort", "swift", "tax", "morse",
+        "product", "stock", "color", "colour", "customer", "sort", "swift", "tax", "morse", "exit", "exited with", "return", "response", "http",
         "posta", "alan", "ülke", "hata", "durum", "kaynak", "ürün", "stok", "renk", "müşteri", "vergi", "şube",
         "штрих", "исходный", "バー", "エラー", "ソース", "商品", "郵便",
     )
@@ -123,8 +123,22 @@ object CodeFinder {
         "kart", "hesap", "hesab", "card", "visa", "mastercard", "amex", "account", "karte", "carte", "carta",
         "tarjeta", "cartão", "kartu", "карт", "البطاقة", "कार्ड",
     )
+    /** "Order confirmation: 592814", "confirmation de commande": what is confirmed is a purchase, not the user. */
+    private val PURCHASE = words(
+        "sipariş", "kargo", "fatura", "bilet", "rezervasyon", "teslimat", "ödeme",
+        "order", "invoice", "ticket", "shipment", "shipping", "delivery", "parcel", "booking", "reservation",
+        "receipt", "purchase", "payment",
+        "заказ", "طلب", "الطلب", "شحنة", "pedido", "compra", "reserva", "envío", "bestell", "buchung",
+        "commande", "livraison", "réservation", "ordine", "spedizione", "prenotazione",
+        "pesanan", "pemesanan", "ऑर्डर",
+    )
+    private const val PURCHASE_WORDS_AFTER = 3
+
     private val NAMED_NUMBER_AFTER = words("numaralı", "nolu", "no'lu", "no’lu", "sayılı")
     private val ENDING_AFTER = words("ile biten", "ile başlayan", "ile sonlanan")
+
+    /** "5555'i arayın", "3344'e SMS gönderin": a number to call or write to. Follows the number, folded. */
+    private val CONTACT_AFTER = Regex("""^(?:y?[iu] ara(?:yin|yiniz|yabilir\w*|yarak|)\b|y?[ea] (?:sms|mesaj)\b)""")
 
     private const val CURRENCY_SYMBOLS = "$€£¥₺₽₹₩₫฿₴₪₱"
     private val CURRENCY = words(
@@ -137,8 +151,8 @@ object CodeFinder {
     /** "The code has 4500 lines", "10000 kişi", "1430 dakika". */
     private val COUNTED = words(
         "hata", "hatası", "satır", "satırlık", "kez", "kere", "adet", "tane", "kişi", "kişilik", "kullanıcı",
-        "takipçi", "puan", "adım", "saniye", "sn", "dakika", "dk", "saat", "gün", "hafta", "ay", "yıl", "yılı",
-        "yılında", "error", "line", "lines", "row", "rows", "times", "people", "users", "followers", "likes", "points", "steps",
+        "takipçi", "izleyici", "seyirci", "oyuncu", "üye", "puan", "adım", "saniye", "sn", "dakika", "dk", "saat", "gün", "hafta", "ay", "yıl", "yılı",
+        "yılında", "error", "line", "lines", "row", "rows", "times", "people", "users", "followers", "players", "viewers", "members", "likes", "points", "steps",
         "files", "commits", "sec", "secs", "seconds", "min", "mins", "minutes", "hours", "hrs", "days",
         "weeks", "months", "years", "miles",
         "km", "m", "cm", "mm", "kg", "g", "gr", "gb", "mb", "kb", "mah", "px", "kcal",
@@ -182,7 +196,7 @@ object CodeFinder {
         val numbers = NUMBER.findAll(text, from).toList()
         if (numbers.isEmpty()) return null
         val strong = findWords(text, STRONG).filterNot { namesAnotherCode(text, it) }
-        val weak = findWords(text, WEAK)
+        val weak = findWords(text, WEAK).filterNot { confirmsPurchase(text, it) }
         if (strong.isEmpty() && weak.isEmpty()) return null
 
         val blocks = DIGIT_BLOCK.findAll(text).map { it.range }.toList()
@@ -299,7 +313,7 @@ object CodeFinder {
 
     private fun isReference(text: String, number: Candidate, strong: List<Span>): Boolean {
         val after = text.substring(number.end).trimStart(' ', '\'', '’')
-        if (ENDING_AFTER.any(after::startsWith)) return true
+        if (ENDING_AFTER.any(after::startsWith) || CONTACT_AFTER.containsMatchIn(after)) return true
         val named = strong.any { word ->
             word.end <= number.start && (word.end until number.start).none { isLetter(text[it]) }
         }
@@ -331,6 +345,19 @@ object CodeFinder {
         if (follows(text, keyword.start, OTHER_CODE_BEFORE)) return true
         val after = text.substring(keyword.end).trimStart(' ', '-')
         return OTHER_CODE_AFTER.any { after.startsWith(it) && !isLetterAt(after, it.length) }
+    }
+
+    private fun confirmsPurchase(text: String, keyword: Span): Boolean {
+        val before = wordBefore(text, keyword.start)
+        if (PURCHASE.any(before::startsWith)) return true
+        var position = keyword.end
+        repeat(PURCHASE_WORDS_AFTER) {
+            val word = wordAfter(text, position)
+            if (word.isEmpty()) return false
+            if (PURCHASE.any(word::startsWith)) return true
+            position = text.indexOf(word, position) + word.length
+        }
+        return false
     }
 
     // ── Words and sentences ───────────────────────────────────────────────────

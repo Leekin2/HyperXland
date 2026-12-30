@@ -2,18 +2,23 @@ package io.github.leekin2.xhyperisland.compose.page.settings.extensions
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import io.github.leekin2.xhyperisland.compose.component.AppSnackbarHost
-import io.github.leekin2.xhyperisland.compose.component.showText
 import io.github.leekin2.xhyperisland.R
 import io.github.leekin2.xhyperisland.compose.component.AppCard
+import io.github.leekin2.xhyperisland.compose.component.AppSnackbarHost
 import io.github.leekin2.xhyperisland.compose.component.PreferenceDropdown
 import io.github.leekin2.xhyperisland.compose.component.PreferenceSwitch
+import io.github.leekin2.xhyperisland.compose.component.RestartScopeDialog
 import io.github.leekin2.xhyperisland.compose.component.SectionTitle
+import io.github.leekin2.xhyperisland.compose.component.showAction
+import io.github.leekin2.xhyperisland.compose.component.showText
 import io.github.leekin2.xhyperisland.compose.data.FlutterPrefsRepository
 import io.github.leekin2.xhyperisland.compose.data.rememberBooleanPreference
 import io.github.leekin2.xhyperisland.compose.data.rememberStringPreference
@@ -26,8 +31,10 @@ internal fun FaceUnlockIslandPage(prefs: FlutterPrefsRepository, onBack: () -> U
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    var showRestartDialog by remember { mutableStateOf(false) }
     val scopeFailed = stringResource(R.string.ext_scope_failed)
-    val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartMessage = stringResource(R.string.restart_needed_short)
+    val restartAction = stringResource(R.string.home_restart_action)
     val enabled = rememberBooleanPreference(prefs, KEY_FACE_UNLOCK_ISLAND, false)
     val firstFloat = rememberBooleanPreference(prefs, KEY_FACE_UNLOCK_FIRST_FLOAT, true)
     val animation = rememberStringPreference(prefs, KEY_FACE_UNLOCK_ANIMATION, MODE_DEFAULT)
@@ -47,7 +54,7 @@ internal fun FaceUnlockIslandPage(prefs: FlutterPrefsRepository, onBack: () -> U
             AppCard(modifier = Modifier.fillMaxWidth()) {
                 PreferenceSwitch(
                     title = stringResource(R.string.ext_face_enable),
-                    summary = stringResource(R.string.ext_face_enable_summary),
+                    summary = null,
                     icon = null,
                     checked = enabled.value,
                 ) { value ->
@@ -58,7 +65,11 @@ internal fun FaceUnlockIslandPage(prefs: FlutterPrefsRepository, onBack: () -> U
                     if (granted) {
                         enabled.value = value
                         prefs.putBoolean(KEY_FACE_UNLOCK_ISLAND, value)
-                        show(restartRequired)
+                        scope.launch {
+                            snackbar.showAction(restartMessage, restartAction) {
+                                showRestartDialog = true
+                            }
+                        }
                     }
                 }
                 PreferenceSwitch(
@@ -97,4 +108,11 @@ internal fun FaceUnlockIslandPage(prefs: FlutterPrefsRepository, onBack: () -> U
             }
         }
     }
+
+    RestartScopeDialog(
+        show = showRestartDialog,
+        onDismiss = { showRestartDialog = false },
+        allowedPackages = setOf("com.android.systemui"),
+        preselectedPackages = setOf("com.android.systemui"),
+    )
 }

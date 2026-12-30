@@ -32,7 +32,13 @@ import io.github.leekin2.xhyperisland.utils.IslandBehaviorConfig
 import io.github.leekin2.xhyperisland.utils.IslandMediaBackgroundConfig
 import io.github.leekin2.xhyperisland.utils.IslandWidthPreferences
 import io.github.leekin2.xhyperisland.utils.SoftGlassSceneBrightnessConfig
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HideStatusBarHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.StatusBarIconLook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.StatusBarIconsHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HotspotIslandHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HotspotSideMode
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.StatusBarScrollToTopHook.StatusBarScrollToTopMode
+import io.github.leekin2.xhyperisland.xposed.reply.QuickReplies
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -148,6 +154,7 @@ internal object ConfigBackupService {
         if (importedVersion >= schemaVersion) {
             editor.putLong(storageKey("pref_config_schema_version"), schemaVersion.toLong())
         }
+        editor.putBoolean(storageKey("pref_onboarding_completed"), true)
         if (!editor.commit()) throw IllegalStateException("SharedPreferences commit failed")
         (values[AppLanguages.PREF_KEY] as? String)?.let { AppLocaleController.choose(context, it) }
         return count + migrateLegacyPrefs(prefs, force = importedVersion < schemaVersion)
@@ -181,17 +188,42 @@ internal object ConfigBackupService {
         return ParsedBackup(values, root.optInt("version", 1), skipped)
     }
 
+    private fun IntRange.toLongs(): LongRange = first.toLong()..last.toLong()
+
     /** The value to store for [key]; throws [InvalidConfigException] when this version cannot use it. */
-    private fun checkedValue(key: String, value: Any): Any {
+    internal fun checkedValue(key: String, value: Any): Any {
         if (!key.startsWith("pref_") || !validPackageConfig(key, value)) throw InvalidConfigException()
         if (value !is Boolean && value !is String && value !is Number) throw InvalidConfigException()
         return when (key) {
             CatDenSettings.SHOW_ON_ISLAND, CatDenSettings.QUIET, CatDenSettings.EXPANDABLE,
             CatDenSettings.SHOW_IN_BOTTOM_BAR, CatDenSettings.FIXED_WIDTH_ENABLED,
             IslandWidthPreferences.KEEP_ENABLED_KEY,
+            CorePrefKeys.PREF_ISLAND_QUICK_REPLIES,
+            CorePrefKeys.PREF_CALL_ISLAND,
+            HotspotIslandHook.PREF_ENABLED, HotspotIslandHook.PREF_SHOW_ZERO,
+            HideStatusBarHook.PREF_ENABLED, HideStatusBarHook.PREF_LOCKSCREEN,
             PREF_GLASS_EFFECTS_ENABLED, PREF_UI_GLASS_ENABLED, PREF_CARD_GLASS_ENABLED,
             PREF_NAVIGATION_BAR_GLASS_ENABLED, IslandMediaBackgroundConfig.KEY ->
                 value as? Boolean ?: throw InvalidConfigException()
+            StatusBarIconsHook.PREF_SCALE -> (value as? Number)?.toLong()
+                ?.coerceIn(StatusBarIconLook.SCALE.toLongs()) ?: throw InvalidConfigException()
+            StatusBarIconsHook.PREF_OFFSET_Y -> (value as? Number)?.toLong()
+                ?.coerceIn(StatusBarIconLook.OFFSET_Y.toLongs()) ?: throw InvalidConfigException()
+            StatusBarIconsHook.PREF_SIDE_INSET -> (value as? Number)?.toLong()
+                ?.coerceIn(StatusBarIconLook.SIDE_INSET.toLongs()) ?: throw InvalidConfigException()
+            HotspotIslandHook.PREF_LEFT_MODE, HotspotIslandHook.PREF_RIGHT_MODE -> {
+                val raw = (value as? String)?.trim()?.lowercase() ?: throw InvalidConfigException()
+                HotspotSideMode.entries.firstOrNull { it.storedValue == raw }?.storedValue
+                    ?: throw InvalidConfigException()
+            }
+            HotspotIslandHook.PREF_ICON_COLOR -> {
+                val raw = (value as? String)?.trim() ?: throw InvalidConfigException()
+                if (raw.isEmpty() || raw.matches(Regex("^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"))) raw
+                else throw InvalidConfigException()
+            }
+            CorePrefKeys.PREF_ISLAND_QUICK_REPLIES_ITEMS ->
+                QuickReplies.validateEncoded(value as? String ?: throw InvalidConfigException())
+                    ?: throw InvalidConfigException()
             CatDenSettings.DISPLAY_MODE -> CatDenSettings.displayMode(value as? String ?: throw InvalidConfigException())
             CatDenSettings.FIXED_WIDTH, IslandWidthPreferences.KEEP_WIDTH_KEY -> (value as? Number)?.toLong()
                 ?.let { IslandWidthPreferences.clamp(it).toLong() } ?: throw InvalidConfigException()

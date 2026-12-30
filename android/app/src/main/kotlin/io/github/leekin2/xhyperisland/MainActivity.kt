@@ -20,7 +20,10 @@ import io.github.leekin2.xhyperisland.compose.component.AppModalHost
 import io.github.leekin2.xhyperisland.compose.component.StartupSplashOverlay
 import io.github.leekin2.xhyperisland.compose.data.FlutterPrefsRepository
 import io.github.leekin2.xhyperisland.compose.navigation.HyperIslandApp
+import io.github.leekin2.xhyperisland.compose.page.onboarding.KEY_ONBOARDING_COMPLETED
 import io.github.leekin2.xhyperisland.compose.page.onboarding.OnboardingPage
+import io.github.leekin2.xhyperisland.compose.page.onboarding.RecommendedSetup
+import io.github.leekin2.xhyperisland.compose.page.settings.StatusReportPage
 import io.github.leekin2.xhyperisland.compose.service.TestNotificationService
 import io.github.leekin2.xhyperisland.compose.theme.HyperIslandTheme
 import java.util.concurrent.atomic.AtomicBoolean
@@ -58,8 +61,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val repository = remember { FlutterPrefsRepository(this) }
             var onboardingCompleted by remember {
-                mutableStateOf(repository.getBoolean("pref_onboarding_completed", false))
+                val existingSetup = RecommendedSetup.hasExistingUserSetup(repository)
+                if (existingSetup && !repository.getBoolean(KEY_ONBOARDING_COMPLETED, false)) {
+                    repository.putBoolean(KEY_ONBOARDING_COMPLETED, true)
+                }
+                mutableStateOf(existingSetup)
             }
+            var showOnboardingStatusReport by remember { mutableStateOf(false) }
             // 启动遮罩：壁纸解码完成（onShellReady）且至少展示 SPLASH_MIN_SHOW_MS 之后淡出。
             // 只有冷启动（没有恢复状态）才显示；配置变更 / 进程恢复重建时不该闪一下启动页。
             val showStartupSplash = savedInstanceState == null
@@ -81,11 +89,19 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AppModalHost {
                         if (!onboardingCompleted) {
-                            OnboardingPage(
-                                prefs = repository,
-                                showCloseButton = false,
-                                onFinished = { onboardingCompleted = true },
-                            )
+                            if (showOnboardingStatusReport) {
+                                StatusReportPage(
+                                    prefs = repository,
+                                    onBack = { showOnboardingStatusReport = false },
+                                )
+                            } else {
+                                OnboardingPage(
+                                    prefs = repository,
+                                    showCloseButton = false,
+                                    onOpenStatusReport = { showOnboardingStatusReport = true },
+                                    onFinished = { onboardingCompleted = true },
+                                )
+                            }
                         } else {
                             HyperIslandApp(prefs = repository)
                         }

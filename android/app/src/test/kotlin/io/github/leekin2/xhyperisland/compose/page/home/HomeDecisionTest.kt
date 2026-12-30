@@ -358,4 +358,29 @@ class HomeDecisionTest {
         assertTrue(isDownloadsRowVisible(true))
         assertFalse(isDownloadsRowVisible(false))
     }
+
+    @Test
+    fun messageStayMapsExistingTimeoutAndKeepUntilReadWithoutOverwritingCustomValues() {
+        assertEquals(HomeMessageStay.Short, resolveHomeMessageStay(5L, keepUntilRead = false))
+        assertEquals(HomeMessageStay.Normal, resolveHomeMessageStay(10L, keepUntilRead = false))
+        assertEquals(HomeMessageStay.KeepUntilRead, resolveHomeMessageStay(5L, keepUntilRead = true))
+        assertEquals(HomeMessageStay.KeepUntilRead, resolveHomeMessageStay(15L, keepUntilRead = true))
+        assertEquals(HomeMessageStay.Custom, resolveHomeMessageStay(7L, keepUntilRead = false))
+        assertEquals(HomeMessageStay.Custom, resolveHomeMessageStay(20L, keepUntilRead = false))
+    }
+
+    @Test
+    fun timeoutSlotPreservesCustomDurationAndKeepUntilReadState() {
+        assertEquals(HomeTimeoutSlot.Short5, resolveHomeTimeoutSlot(5L, keepUntilRead = false))
+        assertEquals(HomeTimeoutSlot.Normal10, resolveHomeTimeoutSlot(10L, keepUntilRead = false))
+        assertEquals(HomeTimeoutSlot.Custom, resolveHomeTimeoutSlot(15L, keepUntilRead = false))
+        assertEquals(HomeTimeoutSlot.Custom, resolveHomeTimeoutSlot(1L, keepUntilRead = false))
+        assertEquals(HomeTimeoutSlot.KeepUntilRead, resolveHomeTimeoutSlot(5L, keepUntilRead = true))
+        assertEquals(HomeTimeoutSlot.KeepUntilRead, resolveHomeTimeoutSlot(15L, keepUntilRead = true))
+
+        assertFalse(isCustomHomeTimeout(5L))
+        assertFalse(isCustomHomeTimeout(10L))
+        assertTrue(isCustomHomeTimeout(15L))
+        assertTrue(isCustomHomeTimeout(3L))
+    }
 }

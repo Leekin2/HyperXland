@@ -41,6 +41,7 @@ object OwnIslandGateHook : BaseHook() {
     private const val DYNAMIC_FEATURE_CONFIG_CLASS = "miui.systemui.dynamicisland.DynamicFeatureConfig"
 
     private const val SETTING_FOCUS_PROTOCOL = "notification_focus_protocol"
+    private const val ISLAND_PROPERTY = "persist.sys.feature.island"
     private const val LAB_PROPERTY = "debug.xhyperisland.lab"
     private const val HYPEROS_PROPERTY = "ro.mi.os.version.name"
 
@@ -127,7 +128,7 @@ object OwnIslandGateHook : BaseHook() {
             open = canShowIsland(context),
             hooked = gatesHooked || labOverride,
             detail = "gates[$gateStates] window=${probe.hasWindowViewCreator} " +
-                "feature=${probe.islandFeature} protocol=${probe.focusProtocol} lab=$labOverride",
+                "feature=${probe.islandFeature} property=${readIslandProperty()} protocol=${probe.focusProtocol} lab=$labOverride",
         )
     }
 
@@ -139,6 +140,12 @@ object OwnIslandGateHook : BaseHook() {
         val get = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
         get.invoke(null, LAB_PROPERTY) == "1" && (get.invoke(null, HYPEROS_PROPERTY) as? String).isNullOrEmpty()
     }.getOrDefault(false)
+
+    /** What the phone itself says about the island; "unset" means HyperOS's default, which is on. */
+    private fun readIslandProperty(): String = runCatching {
+        val get = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+        (get.invoke(null, ISLAND_PROPERTY) as? String).orEmpty().ifEmpty { "unset" }
+    }.getOrDefault("unknown")
 
     private fun probeDeviceSupport(context: Context?): IslandAvailability.Probe {
         val pluginLoader = pluginLoaderRef?.get()

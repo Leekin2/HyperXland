@@ -19,6 +19,18 @@ data class IslandRequest(
     val timeoutSecs: Int = 5,
     /** Positive when MarqueeHook should own dismissal for one pass without closing early. */
     val textStaySecs: Int = 0,
+    /** Keeps a plain message island until read/cleared/dismissed (no premature proxy cleanup). */
+    val keepUntilRead: Boolean = false,
+    /** Explicit auto-collapse seconds for auto-expanded cards (`param_island.expandedTime`). */
+    val expandedTimeSecs: Int? = null,
+    /** True when this plain message card auto-expands so MarqueeHook does not shorten or restart its timer. */
+    val autoExpand: Boolean = false,
+    /** True when an auto-expanded overflowing message should complete one marquee pass after card collapse. */
+    val autoExpandMarqueePass: Boolean = false,
+    /** Auto-expanded card duration (seconds) passed explicitly to MarqueeHook (0 when card does not auto-expand). */
+    val autoExpandCardSecs: Int = 0,
+    /** Marks an ongoing call proxy notification so HyperOS matches `miui.pkg.name` to the calling app. */
+    val callProxy: Boolean = false,
     val firstFloat: Boolean = true,
     val enableFloat: Boolean = true,
     val showNotification: Boolean = true,
@@ -82,6 +94,12 @@ data class IslandRequest(
         putInt(KEY_NOTIF_ID, notifId)
         putInt(KEY_TIMEOUT, timeoutSecs)
         putInt(KEY_TEXT_STAY_SECS, textStaySecs)
+        putBoolean(KEY_KEEP_UNTIL_READ, keepUntilRead)
+        if (expandedTimeSecs != null) putInt(KEY_EXPANDED_TIME_SECS, expandedTimeSecs)
+        putBoolean(KEY_AUTO_EXPAND, autoExpand)
+        putBoolean(KEY_AUTO_EXPAND_MARQUEE, autoExpandMarqueePass)
+        putInt(KEY_AUTO_EXPAND_CARD_SECS, autoExpandCardSecs)
+        putBoolean(KEY_CALL_PROXY, callProxy)
         putBoolean(KEY_FIRST_FLOAT, firstFloat)
         putBoolean(KEY_ENABLE_FLOAT, enableFloat)
         putBoolean(KEY_SHOW_NOTIF, showNotification)
@@ -138,6 +156,12 @@ data class IslandRequest(
         private const val KEY_NOTIF_ID = "notifId"
         private const val KEY_TIMEOUT = "timeoutSecs"
         private const val KEY_TEXT_STAY_SECS = "textStaySecs"
+        private const val KEY_KEEP_UNTIL_READ = "keepUntilRead"
+        private const val KEY_EXPANDED_TIME_SECS = "expandedTimeSecs"
+        private const val KEY_AUTO_EXPAND = "autoExpand"
+        private const val KEY_AUTO_EXPAND_MARQUEE = "autoExpandMarqueePass"
+        private const val KEY_AUTO_EXPAND_CARD_SECS = "autoExpandCardSecs"
+        private const val KEY_CALL_PROXY = "callProxy"
         private const val KEY_FIRST_FLOAT = "firstFloat"
         private const val KEY_ENABLE_FLOAT = "enableFloat"
         private const val KEY_SHOW_NOTIF = "showNotification"
@@ -194,6 +218,12 @@ data class IslandRequest(
             notifId = b.getInt(KEY_NOTIF_ID, IslandDispatchContract.NOTIF_ID),
             timeoutSecs = b.getInt(KEY_TIMEOUT, 5),
             textStaySecs = b.getInt(KEY_TEXT_STAY_SECS, 0),
+            keepUntilRead = b.getBoolean(KEY_KEEP_UNTIL_READ, false),
+            expandedTimeSecs = if (b.containsKey(KEY_EXPANDED_TIME_SECS)) b.getInt(KEY_EXPANDED_TIME_SECS) else null,
+            autoExpand = b.getBoolean(KEY_AUTO_EXPAND, false),
+            autoExpandMarqueePass = b.getBoolean(KEY_AUTO_EXPAND_MARQUEE, false),
+            autoExpandCardSecs = b.getInt(KEY_AUTO_EXPAND_CARD_SECS, 0),
+            callProxy = b.getBoolean(KEY_CALL_PROXY, false),
             firstFloat = b.getBoolean(KEY_FIRST_FLOAT, true),
             enableFloat = b.getBoolean(KEY_ENABLE_FLOAT, true),
             showNotification = b.getBoolean(KEY_SHOW_NOTIF, true),

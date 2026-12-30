@@ -28,6 +28,12 @@ import io.github.leekin2.xhyperisland.compose.data.channel.TEMPLATE_NOTIFICATION
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class AppChannelDefaults(
+    val timeout: String = ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT,
+    val keepUntilRead: String = OPTION_DEFAULT,
+    val focus: String = OPTION_DEFAULT,
+)
+
 internal data class MediaNotificationSettings(
     val enabled: Boolean = true,
     val normalNotification: Boolean = false,
@@ -45,6 +51,7 @@ internal data class DefaultConfigSettings(
     val marquee: Boolean = FeatureDefaults.DEFAULT_MARQUEE,
     val marqueeAutoHide: String = "off",
     val timeout: Int = 5,
+    val keepUntilRead: Boolean = false,
     val dynamicHighlightColor: Boolean = false,
     val focusNotification: Boolean = false,
     val suppressHeadsUp: Boolean = true,
@@ -233,6 +240,10 @@ class FlutterPrefsRepository(context: Context) {
     }
 
     fun contains(key: String): Boolean = prefs.contains(storageKey(key))
+
+    fun storedKeys(): Set<String> = prefs.all.keys
+        .filter { it.startsWith(FLUTTER_PREFIX) }
+        .mapTo(LinkedHashSet()) { it.removePrefix(FLUTTER_PREFIX) }
 
     fun addChangeListener(listener: (String) -> Unit): () -> Unit {
         val delegate = SharedPreferences.OnSharedPreferenceChangeListener { _, storageKey ->
@@ -493,6 +504,7 @@ class FlutterPrefsRepository(context: Context) {
             firstFloat = channel.optString("first_float", OPTION_DEFAULT),
             enableFloat = channel.optString("enable_float", OPTION_DEFAULT),
             timeout = channel.optString("timeout", ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT),
+            keepUntilRead = channel.optString("keep_until_read", OPTION_DEFAULT),
             marquee = channel.optString("marquee", OPTION_DEFAULT),
             marqueeAutoHide = channel.optString("marquee_auto_hide", OPTION_DEFAULT),
             restoreLockscreen = channel.optString("restore_lockscreen", OPTION_DEFAULT),
@@ -534,6 +546,7 @@ class FlutterPrefsRepository(context: Context) {
             putIfNonDefault(channel, "first_float", value.firstFloat, OPTION_DEFAULT)
             putIfNonDefault(channel, "enable_float", value.enableFloat, OPTION_DEFAULT)
             putIfNonDefault(channel, "timeout", value.timeout, ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT)
+            putIfNonDefault(channel, "keep_until_read", value.keepUntilRead, OPTION_DEFAULT)
             putIfNonDefault(channel, "marquee", value.marquee, OPTION_DEFAULT)
             putIfNonDefault(channel, "marquee_auto_hide", value.marqueeAutoHide, OPTION_DEFAULT)
             putIfNonDefault(channel, "restore_lockscreen", value.restoreLockscreen, OPTION_DEFAULT)
@@ -561,6 +574,75 @@ class FlutterPrefsRepository(context: Context) {
         }
     }
 
+    internal fun appChannelDefaults(packageName: String): AppChannelDefaults = runCatching {
+        val defaults = JSONObject(getString("pref_app_config_$packageName"))
+            .optJSONObject("channels")
+            ?.optJSONObject("defaults")
+            ?: return@runCatching AppChannelDefaults()
+        AppChannelDefaults(
+            timeout = defaults.optString("timeout", ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT)
+                .takeIf(String::isNotBlank) ?: ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT,
+            keepUntilRead = defaults.optString("keep_until_read", OPTION_DEFAULT)
+                .takeIf(String::isNotBlank) ?: OPTION_DEFAULT,
+            focus = defaults.optString("focus", OPTION_DEFAULT)
+                .takeIf(String::isNotBlank) ?: OPTION_DEFAULT,
+        )
+    }.getOrDefault(AppChannelDefaults())
+
+    internal fun setAppStayDefault(
+        packageName: String,
+        timeout: String,
+        keepUntilRead: String,
+    ) {
+        updateAppConfig(packageName) { root ->
+            val channels = root.optJSONObject("channels") ?: JSONObject().also { root.put("channels", it) }
+            val defaults = channels.optJSONObject("defaults") ?: JSONObject().also { channels.put("defaults", it) }
+            putIfNonDefault(defaults, "timeout", timeout, ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT)
+            putIfNonDefault(defaults, "keep_until_read", keepUntilRead, OPTION_DEFAULT)
+            if (defaults.length() == 0) channels.remove("defaults")
+            // Reset per-channel stay overrides so every existing and future channel follows the app choice.
+            val settings = channels.optJSONObject("settings")
+            if (settings != null) {
+                val ids = mutableListOf<String>()
+                val iter = settings.keys()
+                while (iter.hasNext()) ids += iter.next()
+                for (id in ids) {
+                    val ch = settings.optJSONObject(id) ?: continue
+                    ch.remove("timeout")
+                    ch.remove("keep_until_read")
+                    if (ch.length() == 0) settings.remove(id)
+                }
+                if (settings.length() == 0) channels.remove("settings")
+            }
+            if (channels.length() == 0) root.remove("channels")
+        }
+    }
+
+    internal fun setAppFocusDefault(
+        packageName: String,
+        focus: String,
+    ) {
+        updateAppConfig(packageName) { root ->
+            val channels = root.optJSONObject("channels") ?: JSONObject().also { root.put("channels", it) }
+            val defaults = channels.optJSONObject("defaults") ?: JSONObject().also { channels.put("defaults", it) }
+            putIfNonDefault(defaults, "focus", focus, OPTION_DEFAULT)
+            if (defaults.length() == 0) channels.remove("defaults")
+            val settings = channels.optJSONObject("settings")
+            if (settings != null) {
+                val ids = mutableListOf<String>()
+                val iter = settings.keys()
+                while (iter.hasNext()) ids += iter.next()
+                for (id in ids) {
+                    val ch = settings.optJSONObject(id) ?: continue
+                    ch.remove("focus")
+                    if (ch.length() == 0) settings.remove(id)
+                }
+                if (settings.length() == 0) channels.remove("settings")
+            }
+            if (channels.length() == 0) root.remove("channels")
+        }
+    }
+
     internal fun applyChannelSettingsPatch(
         packageName: String,
         channelIds: Collection<String>,
@@ -582,6 +664,7 @@ class FlutterPrefsRepository(context: Context) {
             marquee = getBoolean("pref_default_marquee", FeatureDefaults.DEFAULT_MARQUEE),
             marqueeAutoHide = getString("pref_default_marquee_auto_hide", "off"),
             timeout = getLong("pref_default_timeout", 5L).toInt().coerceAtLeast(1),
+            keepUntilRead = getBoolean("pref_default_keep_until_read", false),
             dynamicHighlightColor = getBoolean("pref_default_dynamic_highlight_color", false),
             focusNotification = getBoolean("pref_default_focus_notif", false),
             suppressHeadsUp = getBoolean("pref_default_suppress_heads_up", true),
@@ -604,6 +687,7 @@ class FlutterPrefsRepository(context: Context) {
         putBoolean("pref_default_marquee", value.marquee)
         putString("pref_default_marquee_auto_hide", value.marqueeAutoHide)
         putLong("pref_default_timeout", value.timeout.coerceAtLeast(1).toLong())
+        putBoolean("pref_default_keep_until_read", value.keepUntilRead)
         putBoolean("pref_default_dynamic_highlight_color", value.dynamicHighlightColor)
         putBoolean("pref_default_focus_notif", value.focusNotification)
         putBoolean("pref_default_suppress_heads_up", value.suppressHeadsUp)
@@ -915,6 +999,7 @@ class FlutterPrefsRepository(context: Context) {
         val channelSection = root.optJSONObject("channels")
         val enabled = enabledChannelIds(packageName)
         val settings = channelSection?.optJSONObject("settings")
+        val defaults = channelSection?.optJSONObject("defaults")
         val exportedChannels = JSONArray()
         val defaultTemplate = ConfigStorageSchema.defaultChannelTemplate(packageName)
         channels.forEach { channel ->
@@ -932,6 +1017,11 @@ class FlutterPrefsRepository(context: Context) {
             .put("version", 1)
             .put("app", appName)
             .put("package", packageName)
+            .apply {
+                if (defaults != null && defaults.length() > 0) {
+                    put("defaults", JSONObject(defaults.toString()))
+                }
+            }
             .put("channels", exportedChannels)
             .toString(2)
     }
@@ -941,14 +1031,27 @@ class FlutterPrefsRepository(context: Context) {
         availableChannelIds: Set<String>,
         rawJson: String,
     ): Pair<Int, Int> {
-        val imported = JSONObject(rawJson).optJSONArray("channels")
+        val parsedRoot = JSONObject(rawJson)
+        val imported = parsedRoot.optJSONArray("channels")
             ?: throw IllegalArgumentException("missing_channels")
+        val importedDefaults = parsedRoot.optJSONObject("defaults")
         var total = 0
         var matched = 0
         val enabled = mutableSetOf<String>()
         updateAppConfig(packageName) { root ->
             val channels = root.optJSONObject("channels") ?: JSONObject().also { root.put("channels", it) }
             val settings = channels.optJSONObject("settings") ?: JSONObject().also { channels.put("settings", it) }
+            if (importedDefaults != null) {
+                val cleanDefaults = JSONObject()
+                val timeout = importedDefaults.optString("timeout", ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT).trim()
+                val keepUntilRead = importedDefaults.optString("keep_until_read", OPTION_DEFAULT).trim()
+                val focus = importedDefaults.optString("focus", OPTION_DEFAULT).trim()
+                putIfNonDefault(cleanDefaults, "timeout", timeout, ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT)
+                putIfNonDefault(cleanDefaults, "keep_until_read", keepUntilRead, OPTION_DEFAULT)
+                putIfNonDefault(cleanDefaults, "focus", focus, OPTION_DEFAULT)
+                if (cleanDefaults.length() == 0) channels.remove("defaults")
+                else channels.put("defaults", cleanDefaults)
+            }
             for (index in 0 until imported.length()) {
                 val entry = imported.optJSONObject(index) ?: continue
                 total++

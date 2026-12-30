@@ -17,7 +17,10 @@ import io.github.leekin2.xhyperisland.xposed.template.core.models.IslandViewMode
 import io.github.leekin2.xhyperisland.xposed.utils.brief
 import io.github.leekin2.xhyperisland.xposed.utils.toRounded
 import io.github.leekin2.xhyperisland.xposed.hook.FocusNotifStatusBarIconHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.CallIslandPkgHook
+import io.github.leekin2.xhyperisland.xposed.message.IslandTime
 import io.github.leekin2.xhyperisland.xposed.renderer.RendererContext
+import io.github.leekin2.xhyperisland.xposed.renderer.image_text_with_buttons.ImageTextWithButtonsRenderer
 import io.github.leekin2.xhyperisland.xposed.renderer.resolveRenderer
 
 /**
@@ -65,20 +68,43 @@ object NotificationIslandNotification : IslandTemplate {
                 defaultLeft = data.title,
                 defaultRight = data.subtitle.ifEmpty { data.title },
             )
+            val effectiveRenderer = if (data.isCall) ImageTextWithButtonsRenderer.RENDERER_ID else data.renderer
             val renderedExtras = Bundle()
-            resolveRenderer(data.renderer).render(context, renderedExtras, process(context, data))
+            resolveRenderer(effectiveRenderer).render(context, renderedExtras, process(context, data))
             renderedExtras.putString(IslandDispatchContract.EXTRA_SOURCE_KEY, data.notificationKey)
+            if (data.isCall) {
+                renderedExtras.putBoolean(CallIslandPkgHook.EXTRA_CALL_PROXY, true)
+            }
+            if (data.keepUntilRead) {
+                renderedExtras.putBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, true)
+            }
+            if (data.autoExpand) {
+                renderedExtras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND, true)
+            }
+            if (data.autoExpandMarqueePass) {
+                renderedExtras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE, true)
+            }
+            if (data.autoExpandCardSecs > 0) {
+                renderedExtras.putInt(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS, data.autoExpandCardSecs)
+            }
 
+            val hideFromAod = data.sensitiveCode || data.isCall
             val request = IslandRequest(
                 title            = islandText.first,
                 content          = islandText.second,
                 icon             = displayIcon,
-                aodIcon          = FocusCustomizationEngine.resolveAodIcon(context, data, round = false),
-                notifId          = if (data.isLive) data.proxyNotifId else IslandDispatchContract.NOTIF_ID,
+                aodIcon          = if (hideFromAod) null else FocusCustomizationEngine.resolveAodIcon(context, data, round = false),
+                notifId          = if (data.isLive || data.keepUntilRead) data.proxyNotifId else IslandDispatchContract.NOTIF_ID,
                 timeoutSecs      = data.islandTimeout,
                 textStaySecs     = data.textStaySecs,
-                firstFloat       = data.firstFloat == "on",
-                enableFloat      = data.enableFloatMode == "on",
+                keepUntilRead    = data.keepUntilRead,
+                expandedTimeSecs = data.expandedTimeSecs,
+                autoExpand       = data.autoExpand,
+                autoExpandMarqueePass = data.autoExpandMarqueePass,
+                autoExpandCardSecs = data.autoExpandCardSecs,
+                callProxy        = data.isCall,
+                firstFloat       = !data.isRenewal && data.firstFloat == "on",
+                enableFloat      = !data.isRenewal && data.enableFloatMode == "on",
                 showNotification = false,
                 preserveStatusBarSmallIcon = data.statusBarIconMode == "on",
                 contentIntent    = data.contentIntent,
@@ -96,25 +122,25 @@ object NotificationIslandNotification : IslandTemplate {
                 sourcePackage    = data.pkg,
                 sourceChannelId  = data.channelId,
                 actions          = data.actions.take(2),
-                aodText          = if (data.sensitiveCode) "off" else data.aodText,
-                aodTitle         = if (data.sensitiveCode) null else islandText.second.ifEmpty { islandText.first },
-                aodCustomizationJson = if (data.sensitiveCode) null else data.aodCustomizationJson,
+                aodText          = if (hideFromAod) "off" else data.aodText,
+                aodTitle         = if (hideFromAod) null else islandText.second.ifEmpty { islandText.first },
+                aodCustomizationJson = if (hideFromAod) null else data.aodCustomizationJson,
                 updatable        = data.isLive,
                 islandEnabled    = data.islandEnabled,
-                renderer         = data.renderer,
+                renderer         = effectiveRenderer,
                 notificationExtras = renderedExtras,
                 notificationVisibility = Notification.VISIBILITY_SECRET,
-                notificationOnlyAlertOnce = data.isLive,
+                notificationOnlyAlertOnce = data.isLive || data.isRenewal,
                 notificationSilent = true,
-                cleanupAfterTimeout = !data.isLive || data.liveFinished,
-                takesFront = !data.isLive || data.liveFinished,
+                cleanupAfterTimeout = (!data.isLive || data.liveFinished) && !data.keepUntilRead,
+                takesFront = (!data.isLive || data.liveFinished) && !data.isRenewal,
             )
             val posted = IslandDispatcher.post(context, request)
             val proxyId = if (posted) IslandDispatcher.resolveNotificationId(request) else null
             TemplateDispatchResult(
                 shown = posted,
                 proxyId = proxyId,
-                suppressHeadsUp = posted && data.islandEnabled,
+                suppressHeadsUp = posted && data.islandEnabled && data.suppressSourceHeadsUp,
             )
         } catch (e: Exception) {
             logError("$TAG: dispatcher island error: ${e.brief()}")
@@ -165,11 +191,20 @@ object NotificationIslandNotification : IslandTemplate {
             islandOuterGlow = data.islandOuterGlow,
             islandOuterGlowColor = data.islandOuterGlowColor,
             outEffectColor = data.outEffectColor,
-            aodText = if (data.sensitiveCode) "off" else data.aodText,
-            aodCustomizationJson = if (data.sensitiveCode) null else data.aodCustomizationJson,
+            aodText = if (data.sensitiveCode || data.isCall) "off" else data.aodText,
+            aodCustomizationJson = if (data.sensitiveCode || data.isCall) null else data.aodCustomizationJson,
             islandEnabled = data.islandEnabled,
             dismissIsland = data.dismissIsland,
+            timerWhen = data.callTimerWhen,
+            timerSystemCurrent = data.callTimerSystemCurrent,
+            useChatInfoCard = data.isCall,
+            appIconPkg = if (data.isCall) data.pkg else null,
+            expandedTimeSecs = data.expandedTimeSecs,
+            multiLineCard = data.multiLineCard,
         )
+        if (data.isCall) {
+            return RendererContext(vm = baseVm)
+        }
         val applyResult = FocusCustomizationEngine.apply(context, data, baseVm)
         val vm = FocusCustomizationEngine.applyIsland(context, data, applyResult.vm)
         return RendererContext(vm = vm, payload = applyResult.rendererPayload)

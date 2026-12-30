@@ -117,8 +117,6 @@ internal fun ToastSettingsFormPage(
         TRI_OFF,
         "1",
         "2",
-        "1_override",
-        "2_override",
     )
     val marqueeAutoHideLabels = optionalLabels(
         isBatch,
@@ -130,8 +128,6 @@ internal fun ToastSettingsFormPage(
         disabled,
         stringResource(R.string.marquee_once),
         stringResource(R.string.marquee_twice),
-        stringResource(R.string.marquee_once_override),
-        stringResource(R.string.marquee_twice_override),
     )
     val dynamicValues = optionalValues(isBatch, TRI_DEFAULT, TRI_OFF, TRI_ON, "dark", "darker")
     val dynamicLabels = optionalLabels(
@@ -246,7 +242,7 @@ internal fun ToastSettingsFormPage(
                             FormDropdown(
                                 title = stringResource(R.string.marquee_auto_hide),
                                 summary = stringResource(R.string.marquee_auto_hide_summary),
-                                value = state.marqueeAutoHide,
+                                value = state.marqueeAutoHide?.removeSuffix("_override"),
                                 values = marqueeAutoHideValues,
                                 labels = marqueeAutoHideLabels,
                             ) { onStateChange(state.copy(marqueeAutoHide = it)) }
@@ -637,11 +633,9 @@ private fun resolveDynamic(value: String?, defaultValue: Boolean): Boolean = whe
 }
 
 @Composable
-private fun marqueeAutoHideLabel(value: String): String = when (value) {
+private fun marqueeAutoHideLabel(value: String): String = when (value.removeSuffix("_override")) {
     "1" -> stringResource(R.string.marquee_once)
     "2" -> stringResource(R.string.marquee_twice)
-    "1_override" -> stringResource(R.string.marquee_once_override)
-    "2_override" -> stringResource(R.string.marquee_twice_override)
     else -> stringResource(R.string.disabled_option)
 }
 

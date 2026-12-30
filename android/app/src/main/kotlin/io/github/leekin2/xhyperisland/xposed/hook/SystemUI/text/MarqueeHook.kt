@@ -9,6 +9,7 @@ import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.leekin2.xhyperisland.core.data.ChannelAliases
 import io.github.leekin2.xhyperisland.data.FeatureDefaults
 import io.github.leekin2.xhyperisland.xposed.ConfigManager
 import io.github.leekin2.xhyperisland.xposed.log
@@ -18,6 +19,7 @@ import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.behavior.OpenCardHook
 import io.github.leekin2.xhyperisland.xposed.islanddispatch.definition.IslandDispatchContract
 import io.github.leekin2.xhyperisland.xposed.reply.ReplyAction
 import io.github.leekin2.xhyperisland.xposed.message.IslandTime
+import io.github.leekin2.xhyperisland.xposed.message.MarqueeDismissPolicy
 import io.github.leekin2.xhyperisland.xposed.utils.HookUtils
 import io.github.leekin2.xhyperisland.xposed.utils.MainRefresh
 import io.github.leekin2.xhyperisland.xposed.utils.brief
@@ -89,6 +91,7 @@ object MarqueeHook : BaseHook() {
         val timeoutMs: Long,
         val minStayMs: Long,
         val notification: StatusBarNotification?,
+        val allowPostCardScrollGrace: Boolean = false,
         val startedAtMs: Long = SystemClock.elapsedRealtime(),
         val scrollingViews: WeakHashMap<TextView, Int> = WeakHashMap(),
         var fallbackRunnable: Runnable? = null,
@@ -97,6 +100,8 @@ object MarqueeHook : BaseHook() {
         var loopsDone: Boolean = false,
         /** The text has passed; the island only stays for the card the user is reading. */
         var waitsForCard: Boolean = false,
+        var sawCardOpenOnFallback: Boolean = false,
+        var postCardGraceGranted: Boolean = false,
     )
 
     @Volatile private var cachedSpeed: Int? = null
@@ -257,6 +262,7 @@ object MarqueeHook : BaseHook() {
         overrideTimeout: Boolean = false,
         originalTimeoutSecs: Int = 5,
         minStaySecs: Int = 0,
+        allowPostCardScrollGrace: Boolean = false,
     ) {
         val loops = if (enabled) autoHideLoops.coerceIn(0, 2) else 0
         val effectiveOverride = enabled && overrideTimeout && loops > 0
@@ -269,10 +275,28 @@ object MarqueeHook : BaseHook() {
             bigIslandView,
             sessionLoops,
             effectiveOverride,
-            originalTimeoutSecs,
-            minStaySecs,
+            originalTimeoutSecs.coerceAtLeast(1) * 1000L,
+            minStaySecs.coerceAtLeast(0) * 1000L,
+            allowPostCardScrollGrace,
         )
         traverseInternal(bigIslandView, enabled)
+    }
+
+    private fun applyMarqueePlan(bigIslandView: ViewGroup, plan: MarqueeDismissPolicy.SessionPlan) {
+        val loops = plan.autoHideLoops.coerceIn(0, 2)
+        val effectiveOverride = plan.overrideTimeout && loops > 0
+        val hasText = hasMarqueeText(bigIslandView)
+        val sessionLoops = if (loops > 0 && !hasText && !effectiveOverride) 0 else loops
+        islandMarqueeState[bigIslandView] = true
+        configureAutoHideSession(
+            island = bigIslandView,
+            targetLoops = sessionLoops,
+            overrideTimeout = effectiveOverride,
+            timeoutMs = plan.fallbackTimeoutMs,
+            minStayMs = plan.minStayMs,
+            allowPostCardScrollGrace = plan.allowPostCardScrollGrace,
+        )
+        traverseInternal(bigIslandView, true)
     }
 
     private fun hasMarqueeText(view: View): Boolean {
@@ -291,8 +315,9 @@ object MarqueeHook : BaseHook() {
         island: ViewGroup,
         targetLoops: Int,
         overrideTimeout: Boolean,
-        originalTimeoutSecs: Int,
-        minStaySecs: Int,
+        timeoutMs: Long,
+        minStayMs: Long,
+        allowPostCardScrollGrace: Boolean,
     ) {
         val islandKey = targetIslandKey[island].orEmpty()
         val current = islandAutoHideSessions[island]
@@ -310,12 +335,13 @@ object MarqueeHook : BaseHook() {
             islandKey = islandKey,
             targetLoops = targetLoops,
             overrideTimeout = overrideTimeout,
-            timeoutMs = originalTimeoutSecs.coerceAtLeast(1) * 1000L,
-            minStayMs = minStaySecs.coerceAtLeast(0) * 1000L,
+            timeoutMs = timeoutMs.coerceAtLeast(1_000L),
+            minStayMs = minStayMs.coerceAtLeast(0L),
             notification = targetNotifications[island],
+            allowPostCardScrollGrace = allowPostCardScrollGrace,
         )
         islandAutoHideSessions[island] = session
-        trace { "create session island=${System.identityHashCode(island)} loops=$targetLoops override=$overrideTimeout timeout=${session.timeoutMs} minStay=${session.minStayMs}" }
+        trace { "create session island=${System.identityHashCode(island)} loops=$targetLoops override=$overrideTimeout timeout=${session.timeoutMs} minStay=${session.minStayMs} grace=$allowPostCardScrollGrace" }
         scheduleFallbackIfNeeded(island, session)
     }
 
@@ -407,6 +433,12 @@ object MarqueeHook : BaseHook() {
         if (!session.overrideTimeout || session.dismissed || session.scrollingViews.isNotEmpty() ||
             session.fallbackRunnable != null) return
         val elapsed = SystemClock.elapsedRealtime() - session.startedAtMs
+        scheduleFallbackCheck(island, session, (session.timeoutMs - elapsed).coerceAtLeast(0L))
+    }
+
+    private fun scheduleFallbackCheck(island: ViewGroup, session: IslandAutoHideSession, delayMs: Long) {
+        if (session.dismissed) return
+        cancelFallback(island, session)
         val generation = session.fallbackGeneration
         val islandRef = WeakReference(island)
         val runnable = Runnable {
@@ -415,12 +447,41 @@ object MarqueeHook : BaseHook() {
                 session.fallbackRunnable = null
                 val activeIsland = islandRef.get() ?: return@safely
                 if (islandAutoHideSessions[activeIsland] !== session) return@safely
-                trace { "fallback fire island=${System.identityHashCode(activeIsland)} views=${session.scrollingViews.size}" }
-                if (session.scrollingViews.isEmpty()) dismissIsland(activeIsland, session)
+                handleFallbackFire(activeIsland, session)
             }
         }
         session.fallbackRunnable = runnable
-        island.postDelayed(runnable, (session.timeoutMs - elapsed).coerceAtLeast(0L))
+        island.postDelayed(runnable, delayMs.coerceAtLeast(0L))
+    }
+
+    private fun handleFallbackFire(island: ViewGroup, session: IslandAutoHideSession) {
+        val key = targetIslandKey[island] ?: session.islandKey.takeIf { it.isNotBlank() }
+        val cardOpen = key != null && OpenCardHook.holds(key)
+        trace { "fallback fire island=${System.identityHashCode(island)} views=${session.scrollingViews.size} cardOpen=$cardOpen" }
+        when (
+            val action = MarqueeDismissPolicy.onFallbackTriggered(
+                cardOpen = cardOpen,
+                hasActiveScrollingViews = session.scrollingViews.isNotEmpty(),
+                loopsCompleted = session.loopsDone,
+                allowPostCardScrollGrace = session.allowPostCardScrollGrace,
+                sawCardOpenBeforeFallback = session.sawCardOpenOnFallback,
+                postCardGraceGranted = session.postCardGraceGranted,
+                recheckMs = OpenCardHook.RECHECK_MS,
+            )
+        ) {
+            MarqueeDismissPolicy.FallbackAction.KeepScrolling -> Unit
+            MarqueeDismissPolicy.FallbackAction.DismissNow -> dismissIsland(island, session)
+            is MarqueeDismissPolicy.FallbackAction.WaitForCardLocked -> dismissLater(island, session)
+            is MarqueeDismissPolicy.FallbackAction.DeferWhileCardOpenUnlocked -> {
+                session.sawCardOpenOnFallback = true
+                // Intentionally do NOT set session.waitsForCard so marquee can start after card collapses.
+                scheduleFallbackCheck(island, session, action.recheckMs)
+            }
+            is MarqueeDismissPolicy.FallbackAction.GrantPostCardGrace -> {
+                session.postCardGraceGranted = true
+                scheduleFallbackCheck(island, session, action.graceMs)
+            }
+        }
     }
 
     private fun dismissIsland(island: ViewGroup, session: IslandAutoHideSession) {
@@ -669,6 +730,10 @@ object MarqueeHook : BaseHook() {
                             var isOngoing = false
                             var isOwned = false
                             var textStaySecs = 0
+                            var keepUntilRead = false
+                            var autoExpand = false
+                            var autoExpandMarquee = false
+                            var autoExpandCardSecs = 0
                             try {
                                 islandKey = islandData.javaClass.getMethod("getKey")
                                     .invoke(islandData) as? String ?: ""
@@ -713,6 +778,16 @@ object MarqueeHook : BaseHook() {
                                     .takeIf { it > 0 }
                                     ?: (extras?.getInt(IslandTime.EXTRA_TEXT_STAY_SECS, 0) ?: 0)
                                         .coerceAtLeast(0)
+                                keepUntilRead = (notifExtras?.getBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, false) == true) ||
+                                    (extras?.getBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, false) == true)
+                                autoExpand = (notifExtras?.getBoolean(IslandTime.EXTRA_AUTO_EXPAND, false) == true) ||
+                                    (extras?.getBoolean(IslandTime.EXTRA_AUTO_EXPAND, false) == true)
+                                autoExpandMarquee = (notifExtras?.getBoolean(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE, false) == true) ||
+                                    (extras?.getBoolean(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE, false) == true)
+                                autoExpandCardSecs = (notifExtras?.getInt(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS, 0) ?: 0)
+                                    .takeIf { it > 0 }
+                                    ?: (extras?.getInt(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS, 0) ?: 0)
+                                        .coerceAtLeast(0)
                                 isOngoing = (sbn?.notification?.flags ?: 0) and android.app.Notification.FLAG_ONGOING_EVENT != 0
                                 if (sbn != null) targetNotifications[islandView] = sbn
                                 targetPkg[islandView] = pkgName
@@ -738,7 +813,13 @@ object MarqueeHook : BaseHook() {
                                 }
 
                                 if (allowedChannels.isNotEmpty() && channelId.isNotEmpty() && channelId !in allowedChannels) {
-                                    return@intercept result
+                                    val alias = ChannelAliases.match(pkgName, channelId, allowedChannels)
+                                    if (alias != null) {
+                                        channelId = alias
+                                        targetChannel[islandView] = channelId
+                                    } else {
+                                        return@intercept result
+                                    }
                                 }
                             }
 
@@ -747,15 +828,8 @@ object MarqueeHook : BaseHook() {
                                 return@intercept result
                             }
 
-                            val autoHideLoops: Int
-                            val overrideTimeout: Boolean
-                            val originalTimeoutSecs: Int
-                            val minStaySecs: Int
-                            if (textStaySecs > 0) {
-                                autoHideLoops = 1
-                                overrideTimeout = true
-                                originalTimeoutSecs = textStaySecs
-                                minStaySecs = textStaySecs
+                            val configuredAutoHideLoops = if (keepUntilRead || autoExpand || autoExpandMarquee || textStaySecs > 0) {
+                                0
                             } else {
                                 val effectiveAutoHide = if (isToastSource) {
                                     val autoHideRaw = ConfigManager.getString(
@@ -778,46 +852,23 @@ object MarqueeHook : BaseHook() {
                                     )
                                     if (autoHideRaw == "default") defaultAutoHideRaw else autoHideRaw
                                 }
-                                autoHideLoops = effectiveAutoHide
+                                effectiveAutoHide
                                     .removeSuffix("_override")
                                     .toIntOrNull()
                                     ?.coerceIn(1, 2)
                                     ?: 0
-                                overrideTimeout = effectiveAutoHide.endsWith("_override")
-                                originalTimeoutSecs = if (isToastSource) {
-                                    val rawTimeout = ConfigManager.getString(
-                                        "pref_toast_timeout_$pkgName",
-                                        "default",
-                                    )
-                                    if (rawTimeout == "default") {
-                                        ConfigManager.getInt("pref_default_timeout", 5)
-                                            .coerceAtLeast(1)
-                                    } else {
-                                        rawTimeout.toIntOrNull()?.coerceAtLeast(1) ?: 5
-                                    }
-                                } else {
-                                    val rawChannelTimeout = ConfigManager.getString(
-                                        "pref_channel_timeout_${pkgName}_${channelId}",
-                                        "default",
-                                    )
-                                    if (rawChannelTimeout == "default") {
-                                        ConfigManager.getInt("pref_default_timeout", 5)
-                                            .coerceAtLeast(1)
-                                    } else {
-                                        rawChannelTimeout.toIntOrNull()?.coerceAtLeast(1) ?: 5
-                                    }
-                                }
-                                minStaySecs = 0
                             }
-
-                            traverseAndApplyMarquee(
-                                islandView,
-                                true,
-                                autoHideLoops,
-                                overrideTimeout,
-                                originalTimeoutSecs,
-                                minStaySecs,
+                            val originalTimeoutSecs = resolveMessageTimeoutSecs(pkgName, channelId, isToastSource)
+                            val plan = MarqueeDismissPolicy.planSession(
+                                keepUntilRead = keepUntilRead,
+                                autoExpand = autoExpand,
+                                autoExpandMarquee = autoExpandMarquee,
+                                autoExpandCardSecs = autoExpandCardSecs,
+                                textStaySecs = textStaySecs,
+                                configuredAutoHideLoops = configuredAutoHideLoops,
+                                originalTimeoutSecs = originalTimeoutSecs,
                             )
+                            applyMarqueePlan(islandView, plan)
                         } catch (e: Exception) {
                             logError("Error in updateBigIslandView hook: ${e.brief()}")
                         }
@@ -828,6 +879,26 @@ object MarqueeHook : BaseHook() {
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    private fun resolveMessageTimeoutSecs(pkgName: String, channelId: String, isToastSource: Boolean): Int {
+        if (isToastSource) {
+            val rawTimeout = ConfigManager.getString("pref_toast_timeout_$pkgName", "default")
+            return if (rawTimeout == "default") {
+                ConfigManager.getInt("pref_default_timeout", 5).coerceAtLeast(1)
+            } else {
+                rawTimeout.toIntOrNull()?.coerceAtLeast(1) ?: 5
+            }
+        }
+        val rawChannelTimeout = ConfigManager.getString("pref_channel_timeout_${pkgName}_${channelId}", "default")
+        if (rawChannelTimeout != "default") {
+            return rawChannelTimeout.toIntOrNull()?.coerceAtLeast(1) ?: 5
+        }
+        val rawAppTimeout = ConfigManager.getString("pref_app_timeout_$pkgName", "default")
+        if (rawAppTimeout != "default") {
+            return rawAppTimeout.toIntOrNull()?.coerceAtLeast(1) ?: 5
+        }
+        return ConfigManager.getInt("pref_default_timeout", 5).coerceAtLeast(1)
     }
 
     private fun readCurrentIslandData(islandView: ViewGroup): Any? = runCatching {

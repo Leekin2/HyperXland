@@ -31,6 +31,7 @@ class RemotePrefsRoutingTest {
         val requiredCoreKeys = listOf(
             CorePrefKeys.PREF_RUN_WITH_ORIGINAL,
             CorePrefKeys.PREF_COPY_CODE,
+            CorePrefKeys.PREF_CALL_ISLAND,
             CorePrefKeys.PREF_ISLAND_REPLY,
             CorePrefKeys.PREF_GUARD_RESET_AT,
             SystemUiEffectLevel.KEY,
@@ -51,6 +52,7 @@ class RemotePrefsRoutingTest {
         val sampleKeys = listOf(
             CorePrefKeys.PREF_RUN_WITH_ORIGINAL,
             CorePrefKeys.PREF_COPY_CODE,
+            CorePrefKeys.PREF_CALL_ISLAND,
             CorePrefKeys.PREF_ISLAND_REPLY,
             CorePrefKeys.PREF_GUARD_RESET_AT,
             SystemUiEffectLevel.KEY,

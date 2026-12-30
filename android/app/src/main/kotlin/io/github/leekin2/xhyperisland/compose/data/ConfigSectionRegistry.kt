@@ -309,7 +309,15 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
     ConfigSection(
         id = "message_reply",
         titleRes = R.string.message_reply,
-        exactKeys = listOf("pref_island_reply", "pref_copy_code", "pref_xiaomi_reply_box"),
+        exactKeys = listOf(
+            "pref_island_reply",
+            "pref_island_quick_replies",
+            "pref_island_quick_replies_items",
+            "pref_recent_messages",
+            "pref_copy_code",
+            "pref_call_island",
+            "pref_xiaomi_reply_box",
+        ),
     ),
     ConfigSection(
         id = "general",
@@ -338,6 +346,11 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
                         id = "ext_charge_island",
                         titleRes = R.string.charge_island,
                         keyPrefixes = listOf("pref_charge_island"),
+                    ),
+                    ConfigSection(
+                        id = "ext_hotspot_island",
+                        titleRes = R.string.hotspot_island,
+                        keyPrefixes = listOf("pref_hotspot_island"),
                     ),
                     ConfigSection(
                         id = "ext_face_unlock_island",
@@ -388,6 +401,23 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
                         id = "ext_disable_status_bar_privacy_dot",
                         titleRes = R.string.ext_disable_status_bar_privacy_dot,
                         exactKeys = listOf("pref_disable_status_bar_privacy_dot"),
+                    ),
+                    ConfigSection(
+                        id = "ext_hide_status_bar",
+                        titleRes = R.string.ext_hide_status_bar,
+                        exactKeys = listOf(
+                            "pref_hide_status_bar",
+                            "pref_hide_status_bar_lockscreen",
+                        ),
+                    ),
+                    ConfigSection(
+                        id = "ext_status_bar_icons",
+                        titleRes = R.string.ext_status_bar_icons,
+                        exactKeys = listOf(
+                            "pref_status_bar_icon_scale",
+                            "pref_status_bar_icon_offset_y",
+                            "pref_status_bar_icon_side_inset",
+                        ),
                     ),
                     ConfigSection(
                         id = "ext_face_unlock_icon",

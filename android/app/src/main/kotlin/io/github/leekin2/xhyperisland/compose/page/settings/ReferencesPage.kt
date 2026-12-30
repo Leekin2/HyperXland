@@ -328,4 +328,8 @@ private val referenceProjects = listOf(
         name = "HyperSpectrum",
         url = "https://github.com/wxxsfxyzm/HyperSpectrum",
     ),
+    ReferenceProject(
+        name = "RRRick777",
+        url = "https://github.com/RRRick777",
+    ),
 )

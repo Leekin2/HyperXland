@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -34,7 +32,6 @@ import io.github.leekin2.xhyperisland.compose.component.imageVector
 import io.github.leekin2.xhyperisland.compose.component.leftToRight
 import io.github.leekin2.xhyperisland.compose.page.SettingsCatalog
 import io.github.leekin2.xhyperisland.compose.service.UpdateService
-import io.github.leekin2.xhyperisland.compose.theme.isDarkTheme
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -62,19 +59,13 @@ internal fun AboutInfoPage(
                     .padding(vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val iconShape = RoundedCornerShape(18.dp)
-                val isDark = isDarkTheme()
                 Image(
                     painter = painterResource(R.drawable.ic_launcher),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(72.dp)
-                        .clip(iconShape)
-                        .then(
-                            if (isDark) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.14f), iconShape)
-                            else Modifier,
-                        ),
+                        .clip(RoundedCornerShape(18.dp)),
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(

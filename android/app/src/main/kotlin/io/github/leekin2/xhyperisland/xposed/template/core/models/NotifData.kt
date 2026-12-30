@@ -40,6 +40,18 @@ data class NotifData(
     val islandTimeout: Int = 5,
     /** Positive when MarqueeHook should own dismissal for one pass without closing early. */
     val textStaySecs: Int = 0,
+    /** True when a plain message island should stay until read/cleared/dismissed. */
+    val keepUntilRead: Boolean = false,
+    /** True when this post is a background 50-minute keep-alive renewal (must not jump to front or alert). */
+    val isRenewal: Boolean = false,
+    /** Explicit auto-collapse seconds for auto-expanded cards (`param_island.expandedTime`). */
+    val expandedTimeSecs: Int? = null,
+    /** True when this plain message card auto-expands so MarqueeHook must not shorten or restart its timer. */
+    val autoExpand: Boolean = false,
+    /** True when an auto-expanded overflowing message should finish one marquee pass after card collapse. */
+    val autoExpandMarqueePass: Boolean = false,
+    /** Explicit auto-expanded card duration (seconds) passed to MarqueeHook (0 when card does not auto-expand). */
+    val autoExpandCardSecs: Int = 0,
     /** 是否显示大岛图标（小岛不受影响）: "default" / "on" / "off" */
     val showIslandIcon: String = "default",
     /** 是否为实时（持续）通知，对应 Notification.FLAG_ONGOING_EVENT */
@@ -89,8 +101,18 @@ data class NotifData(
     val proxyNotifId: Int = IslandDispatchContract.NOTIF_ID,
     /** The one-time code in the text; the closed island shows it instead of the text. */
     val code: String? = null,
-    /** Enriched card body (e.g. `downloaded · remaining time`) shown on the expanded card only. */
+    /** Enriched card body (e.g. `downloaded · remaining time` or recent messages HTML) shown on the card only. */
     val cardContent: String? = null,
+    /** True when the expanded/panel card should lift HyperOS's single-line limit for recent messages. */
+    val multiLineCard: Boolean = false,
+    /** Verified ongoing VoIP call shown in a separate proxy call island. */
+    val isCall: Boolean = false,
+    /** App-provided chronometer start time (epoch ms) for an active call, or null when unknown. */
+    val callTimerWhen: Long? = null,
+    /** Wall-clock reference paired with [callTimerWhen]. */
+    val callTimerSystemCurrent: Long? = null,
+    /** False when the source notification's heads-up must never be suppressed (e.g. ongoing call). */
+    val suppressSourceHeadsUp: Boolean = true,
 ) {
     /** A code stays off the always-on display and is never sent to an AI service. */
     val sensitiveCode: Boolean get() = code != null

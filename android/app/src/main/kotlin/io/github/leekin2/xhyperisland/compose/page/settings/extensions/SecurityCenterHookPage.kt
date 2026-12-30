@@ -30,6 +30,7 @@ internal fun SecurityCenterHookPage(prefs: FlutterPrefsRepository, onBack: () ->
     val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
     val clipboardToastConversion = rememberBooleanPreference(
         prefs,
         KEY_CLIPBOARD_TOAST_CONVERSION,
@@ -48,6 +49,7 @@ internal fun SecurityCenterHookPage(prefs: FlutterPrefsRepository, onBack: () ->
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = setOf(targetPackage),
+        restartDialogState = actions.restartDialogVisible,
     ) {
         item {
             SectionTitle(stringResource(R.string.config))
@@ -64,7 +66,7 @@ internal fun SecurityCenterHookPage(prefs: FlutterPrefsRepository, onBack: () ->
                         clipboardToastConversion.value = false
                         prefs.putBoolean(KEY_CLIPBOARD_TOAST_CONVERSION, false)
                         prefs.setToastEnabled(targetPackage, false)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 AnimatedVisibility(clipboardToastConversion.value) {
@@ -105,7 +107,7 @@ internal fun SecurityCenterHookPage(prefs: FlutterPrefsRepository, onBack: () ->
                             prefs.putBoolean(KEY_CLIPBOARD_TOAST_CONVERSION, true)
                             prefs.setToastEnabled(targetPackage, true)
                             showClipboardPermissionDialog.value = false
-                            actions.show(restartRequired)
+                            actions.showRestart(restartRequired, restartAction)
                         }
                     },
                     modifier = Modifier.weight(1f),

@@ -23,6 +23,7 @@ import io.github.leekin2.xhyperisland.utils.getAppIcon
 import io.github.leekin2.xhyperisland.xposed.hook.FocusNotifStatusBarIconHook
 import io.github.leekin2.xhyperisland.xposed.hook.MarqueeHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.behavior.OpenCardHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.CallIslandPkgHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.OwnIslandGateHook
 import io.github.leekin2.xhyperisland.xposed.islanddispatch.core.IslandDispatchState
 import io.github.leekin2.xhyperisland.xposed.islanddispatch.definition.IslandDispatchContract
@@ -34,6 +35,7 @@ import io.github.leekin2.xhyperisland.xposed.renderer.cleanFocusParams
 import io.github.leekin2.xhyperisland.xposed.renderer.focusResources
 import io.github.leekin2.xhyperisland.xposed.renderer.injectTakesFront
 import io.github.leekin2.xhyperisland.xposed.renderer.injectUpdatable
+import io.github.leekin2.xhyperisland.xposed.renderer.image_text_with_buttons.injectExpandedTime
 import io.github.leekin2.xhyperisland.xposed.renderer.islandColor
 import io.github.leekin2.xhyperisland.xposed.utils.SceneBehavior
 import io.github.leekin2.xhyperisland.xposed.utils.boundedForIsland
@@ -340,6 +342,10 @@ internal object IslandDispatcherNotifier {
                         )
                     }
                     .let { injectUpdatable(it, updatable) }
+                    .let { json ->
+                        val expandedSecs = request.expandedTimeSecs
+                        if (request.islandEnabled && expandedSecs != null) injectExpandedTime(json, expandedSecs) else json
+                    }
                 notif.extras.putString("miui.focus.param", jsonParam)
                 if (request.rightIcon != null) {
                     val timeout = runCatching {
@@ -366,6 +372,31 @@ internal object IslandDispatcherNotifier {
                 notif.extras.putInt(IslandTime.EXTRA_TEXT_STAY_SECS, request.textStaySecs)
             } else {
                 notif.extras.remove(IslandTime.EXTRA_TEXT_STAY_SECS)
+            }
+            if (request.keepUntilRead) {
+                notif.extras.putBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, true)
+            } else {
+                notif.extras.remove(IslandTime.EXTRA_KEEP_UNTIL_READ)
+            }
+            if (request.autoExpand) {
+                notif.extras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND, true)
+            } else {
+                notif.extras.remove(IslandTime.EXTRA_AUTO_EXPAND)
+            }
+            if (request.autoExpandMarqueePass) {
+                notif.extras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE, true)
+            } else {
+                notif.extras.remove(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE)
+            }
+            if (request.autoExpandCardSecs > 0) {
+                notif.extras.putInt(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS, request.autoExpandCardSecs)
+            } else {
+                notif.extras.remove(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS)
+            }
+            if (request.callProxy) {
+                notif.extras.putBoolean(CallIslandPkgHook.EXTRA_CALL_PROXY, true)
+            } else {
+                notif.extras.remove(CallIslandPkgHook.EXTRA_CALL_PROXY)
             }
             if (request.islandEnabled && request.islandOuterGlow) {
                 notif.extras.putString("miui.bigIsland.effect.src", EFFECT_SRC)
@@ -538,6 +569,31 @@ internal object IslandDispatcherNotifier {
             notif.extras.putInt(IslandTime.EXTRA_TEXT_STAY_SECS, request.textStaySecs)
         } else {
             notif.extras.remove(IslandTime.EXTRA_TEXT_STAY_SECS)
+        }
+        if (request.keepUntilRead) {
+            notif.extras.putBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, true)
+        } else {
+            notif.extras.remove(IslandTime.EXTRA_KEEP_UNTIL_READ)
+        }
+        if (request.autoExpand) {
+            notif.extras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND, true)
+        } else {
+            notif.extras.remove(IslandTime.EXTRA_AUTO_EXPAND)
+        }
+        if (request.autoExpandMarqueePass) {
+            notif.extras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE, true)
+        } else {
+            notif.extras.remove(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE)
+        }
+        if (request.autoExpandCardSecs > 0) {
+            notif.extras.putInt(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS, request.autoExpandCardSecs)
+        } else {
+            notif.extras.remove(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS)
+        }
+        if (request.callProxy) {
+            notif.extras.putBoolean(CallIslandPkgHook.EXTRA_CALL_PROXY, true)
+        } else {
+            notif.extras.remove(CallIslandPkgHook.EXTRA_CALL_PROXY)
         }
         request.sourcePackage?.let { notif.extras.putString("hyperisland_source_pkg", it) }
         request.sourceChannelId?.let {

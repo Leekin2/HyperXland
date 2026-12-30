@@ -68,6 +68,18 @@ class StatusReportTest {
     }
 
     @Test
+    fun `an island switched off by the phone is named`() {
+        fun finding(detail: String) =
+            answering(systemUi.copy(gateOpen = false, gateDetail = detail)).findings().first()
+        assertEquals(Finding.ISLAND_SWITCHED_OFF, finding("window=true feature=false property=false protocol=3"))
+        assertEquals(Finding.ISLAND_SWITCHED_OFF, finding("window=true feature=false property=0 protocol=3"))
+        assertEquals(Finding.ISLAND_PLUGIN_OFF, finding("window=true feature=false property=1 protocol=3"))
+        assertEquals(Finding.ISLAND_PLUGIN_OFF, finding("window=true feature=false property=unset protocol=3"))
+        assertEquals(Finding.ISLAND_CLOSED, finding("window=false feature=false property=1 protocol=3"))
+        assertEquals(Finding.ISLAND_CLOSED, finding("window=true feature=true property=1 protocol=3"))
+    }
+
+    @Test
     fun `an old module in System UI asks for a restart`() {
         assertEquals(Finding.SYSTEM_UI_OLD, answering(systemUi.copy(startedAt = 4L)).findings().first())
         val findings = answering(systemUi.copy(buildTime = "b0")).findings()
@@ -101,6 +113,7 @@ class StatusReportTest {
     @Test
     fun `the text lists processes and newest decisions first`() {
         val lines = healthy.toText().lines()
+        assertEquals("HyperXland status report", lines.first())
         assertTrue("- com.android.providers.downloads: no answer (not running or not hooked)" in lines)
         assertTrue("Region: unknown" in lines)
         assertTrue("Framework: LSPosed 2.0 (1), API 102, safe mode no" in lines)

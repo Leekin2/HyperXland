@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1
+
+**xHyperIsland is now HyperXland.** Same app with a new name. Install it over 1.0; your settings stay.
+
+### New
+All of these are off by default.
+- **Quick replies:** up to three ready answers, sent with one tap
+- **Recent messages:** the last unread messages of a chat in the island card and the reply box
+- **Keep until read:** the island stays until you have read the message
+- **Call island:** calls from apps such as WhatsApp and Telegram
+- **Hotspot island:** connected devices and current speed
+- **Hide status bar:** a clean top edge; the camera, microphone and location indicators stay visible
+- **Clock and status bar icons:** change their size, height and distance from the edges
+
+### Improved
+- Home, Apps and Settings are simpler and easier to find your way around
+- New ready-made look: **Soft glass (iOS style)**, by RRRick777
+- The screen recorder island has moved to More islands, shows a camera icon and has a red stop button
+- The original blue-purple app icon is back
+
+### Fixed
+- The screen recorder island now appears on China ROMs, and turning it on no longer needs a manual restart of the recorder
+- The outer glow no longer slips to the side of wide islands, and with three islands each one keeps its own color
+- Privacy island: even spacing on both sides and more room next to the front camera
+- Notifications with only a title no longer show the same text twice
+- The big island stays centred next to a small island with a custom width
+- The status report tells you when HyperOS' own island is switched off or blocked by a modified System UI plugin
+
 ## 1.0 (first public release, beta)
 
 Compared with the 0.1.8 test version:

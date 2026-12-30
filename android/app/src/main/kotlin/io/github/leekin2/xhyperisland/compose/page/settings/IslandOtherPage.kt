@@ -26,12 +26,14 @@ import io.github.leekin2.xhyperisland.compose.data.rememberBooleanPreference
 import io.github.leekin2.xhyperisland.compose.data.rememberLongPreference
 import io.github.leekin2.xhyperisland.compose.data.rememberStringPreference
 import io.github.leekin2.xhyperisland.compose.page.SettingsCatalog
+import io.github.leekin2.xhyperisland.compose.page.SettingsRowId
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun IslandOtherPage(
     prefs: FlutterPrefsRepository,
+    onOpenFilterRules: () -> Unit,
     onOpenHideBehavior: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -51,7 +53,7 @@ internal fun IslandOtherPage(
     val dndValues = listOf(DEFAULT_DND, "suppress", "small_only")
     val sceneValues = listOf(DEFAULT_SCENE, "fallback", "expand")
     val expandedValues = listOf(ACTION_NONE, ACTION_CANCEL, ACTION_HIDE)
-    val bigValues = listOf(ACTION_NONE, ACTION_CANCEL)
+    val bigValues = listOf(ACTION_NONE, ACTION_CANCEL, ACTION_HIDE)
 
     DetailPage(title = stringResource(R.string.settings_when_shown), onBack = onBack) {
         item {
@@ -59,7 +61,13 @@ internal fun IslandOtherPage(
                 SettingsCatalog.whenShownRows.forEach { row ->
                     SettingsActionWithArrow(
                         title = stringResource(row.title),
-                        onClick = onOpenHideBehavior,
+                        onClick = {
+                            when (row.id) {
+                                SettingsRowId.FilterRules -> onOpenFilterRules()
+                                SettingsRowId.HideBehavior -> onOpenHideBehavior()
+                                else -> Unit
+                            }
+                        },
                     )
                 }
             }
@@ -189,6 +197,7 @@ private fun expandedActionLabels() = listOf(
 private fun bigActionLabels() = listOf(
     stringResource(R.string.action_none),
     stringResource(R.string.action_clear_notification),
+    stringResource(R.string.action_hide_island),
 )
 
 private const val KEY_DND = "pref_scene_dnd"

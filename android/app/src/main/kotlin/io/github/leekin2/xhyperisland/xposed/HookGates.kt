@@ -46,7 +46,11 @@ import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.BluetoothI
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.BluetoothUnlockToastHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.ChargeIslandHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HeartRateIslandHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HideStatusBarHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.StatusBarIconLook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.StatusBarIconsHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HomeAssistantIslandHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HotspotIslandHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.MusicIslandSpectrumHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.PrivacyDotDisableHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.SmallIslandIconHook
@@ -60,6 +64,9 @@ import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.geometry.IslandFixedW
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.geometry.IslandIconHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.geometry.IslandTextSizeHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.geometry.IslandTopOffsetHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.CallIslandPkgHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.CardMultiLineHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.RecorderFocusHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.replybox.XiaomiReplyBoxHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.outline.IslandOuterGlowHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.outline.IslandOutlineHook
@@ -89,8 +96,14 @@ enum class HookGroup(val needsStatusBarTint: Boolean = false) {
     BLUETOOTH_ISLAND,
     HEART_RATE_ISLAND,
     CHARGE_ISLAND,
+    HOTSPOT_ISLAND,
+    HIDE_STATUS_BAR,
+    STATUS_BAR_ICONS,
     MUSIC_SPECTRUM,
     XIAOMI_REPLY_BOX,
+    CALL_ISLAND,
+    RECORDER_FOCUS,
+    RECENT_MESSAGES,
     MARQUEE,
     TEXT_SIZE,
     WIDTH,
@@ -132,8 +145,13 @@ object HookGates {
         HookGroup.BLUETOOTH_ISLAND to "pref_bluetooth_island",
         HookGroup.HEART_RATE_ISLAND to "pref_heart_rate_island",
         HookGroup.CHARGE_ISLAND to "pref_charge_island",
+        HookGroup.HOTSPOT_ISLAND to HotspotIslandHook.PREF_ENABLED,
+        HookGroup.HIDE_STATUS_BAR to HideStatusBarHook.PREF_ENABLED,
         HookGroup.MUSIC_SPECTRUM to MusicIslandSpectrumHook.PREF_ENABLED,
         HookGroup.XIAOMI_REPLY_BOX to CorePrefKeys.PREF_XIAOMI_REPLY_BOX,
+        HookGroup.CALL_ISLAND to CorePrefKeys.PREF_CALL_ISLAND,
+        HookGroup.RECORDER_FOCUS to RecorderFocusHook.PREF_ENABLED,
+        HookGroup.RECENT_MESSAGES to CorePrefKeys.PREF_RECENT_MESSAGES,
     )
 
     private val MATERIAL_TYPE_REGEX = Regex(""""type"\s*:\s*"([^"]+)"""")
@@ -166,6 +184,7 @@ object HookGates {
         val groups = EnumSet.noneOf(HookGroup::class.java)
         for ((group, key) in SWITCHES) if (prefs.boolean(key, false)) groups += group
         if (needsScrollToTop(prefs)) groups += HookGroup.SCROLL_TO_TOP
+        if (needsStatusBarIcons(prefs)) groups += HookGroup.STATUS_BAR_ICONS
         if (needsMarquee(prefs, includeAppConfigs)) groups += HookGroup.MARQUEE
         if (needsTextSize(prefs)) groups += HookGroup.TEXT_SIZE
         if (needsWidth(prefs)) groups += HookGroup.WIDTH
@@ -184,7 +203,7 @@ object HookGates {
         if (needsHeight(prefs)) groups += HookGroup.HEIGHT
         if (needsTopOffset(prefs)) groups += HookGroup.TOP_OFFSET
         if (includeAppConfigs && needsToast(prefs)) groups += HookGroup.TOAST
-        if (needsSwipe(prefs)) groups += HookGroup.SWIPE
+        if (needsSwipe(prefs, includeAppConfigs)) groups += HookGroup.SWIPE
         if (needsIslandStyle(prefs)) groups += HookGroup.ISLAND_STYLE
         if (needsKeepIsland(prefs)) groups += HookGroup.KEEP_ISLAND
         if (needsCat(prefs)) groups += HookGroup.CAT
@@ -249,8 +268,17 @@ object HookGates {
             HookGroup.BLUETOOTH_ISLAND -> BluetoothIslandHook.init(module, param)
             HookGroup.HEART_RATE_ISLAND -> HeartRateIslandHook.init(module, param)
             HookGroup.CHARGE_ISLAND -> ChargeIslandHook.init(module, param)
+            HookGroup.HOTSPOT_ISLAND -> {
+                HotspotIslandHook.init(module, param)
+                IslandSwipeActionHook.init(module, param)
+            }
+            HookGroup.HIDE_STATUS_BAR -> HideStatusBarHook.init(module, param)
+            HookGroup.STATUS_BAR_ICONS -> StatusBarIconsHook.init(module, param)
             HookGroup.MUSIC_SPECTRUM -> MusicIslandSpectrumHook.init(module, param)
             HookGroup.XIAOMI_REPLY_BOX -> XiaomiReplyBoxHook.init(module, param)
+            HookGroup.CALL_ISLAND -> CallIslandPkgHook.init(module, param)
+            HookGroup.RECORDER_FOCUS -> RecorderFocusHook.init(module, param)
+            HookGroup.RECENT_MESSAGES -> CardMultiLineHook.init(module, param)
             HookGroup.MARQUEE -> MarqueeHook.init(module, param)
             HookGroup.TEXT_SIZE -> IslandTextSizeHook.init(module, param)
             HookGroup.WIDTH -> {
@@ -453,13 +481,21 @@ object HookGates {
     private fun needsTopOffset(prefs: HookSettings): Boolean =
         prefs.double("pref_island_top_offset", 0.0) != 0.0
 
+    private fun needsStatusBarIcons(prefs: HookSettings): Boolean = !StatusBarIconLook.of(
+        prefs.int(StatusBarIconsHook.PREF_SCALE, StatusBarIconLook.DEFAULT_SCALE),
+        prefs.int(StatusBarIconsHook.PREF_OFFSET_Y, 0),
+        prefs.int(StatusBarIconsHook.PREF_SIDE_INSET, 0),
+    ).isDefault
+
     private fun needsToast(prefs: HookSettings): Boolean =
         prefs.appValues("forward").any { it.trim().equals("true", ignoreCase = true) } ||
             prefs.appValues("block").any { it.trim().equals("true", ignoreCase = true) }
 
-    private fun needsSwipe(prefs: HookSettings): Boolean =
+    private fun needsSwipe(prefs: HookSettings, includeAppConfigs: Boolean): Boolean =
         nonDefaultString(prefs.string("pref_expanded_collapse_action", "none"), "none") ||
-            nonDefaultString(prefs.string("pref_big_island_collapse_action", "none"), "none")
+            nonDefaultString(prefs.string("pref_big_island_collapse_action", "none"), "none") ||
+            prefs.boolean(CorePrefKeys.PREF_DEFAULT_KEEP_UNTIL_READ, false) ||
+            (includeAppConfigs && prefs.appValues("keep_until_read").any { it.trim().equals("on", ignoreCase = true) })
 
     private fun needsIslandStyle(prefs: HookSettings): Boolean =
         IslandBehaviorConfig.effectiveStyle(

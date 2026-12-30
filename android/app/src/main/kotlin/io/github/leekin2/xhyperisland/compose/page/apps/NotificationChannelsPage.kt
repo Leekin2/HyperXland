@@ -3,6 +3,7 @@ package io.github.leekin2.xhyperisland.compose.page.apps
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,18 +52,26 @@ import io.github.leekin2.xhyperisland.compose.component.BarBlurHost
 import io.github.leekin2.xhyperisland.compose.component.LocalSharedPageWallpaper
 import io.github.leekin2.xhyperisland.compose.component.PageTopAppBar
 import io.github.leekin2.xhyperisland.compose.component.PageTopBarIconButton
+import io.github.leekin2.xhyperisland.compose.component.PreferenceDropdown
 import io.github.leekin2.xhyperisland.compose.component.PreferenceSwitch
 import io.github.leekin2.xhyperisland.compose.component.SectionTitle
 import io.github.leekin2.xhyperisland.compose.component.imageVector
 import io.github.leekin2.xhyperisland.compose.component.showText
 import io.github.leekin2.xhyperisland.compose.component.uiGlassBackdrop
+import io.github.leekin2.xhyperisland.compose.data.AppChannelDefaults
 import io.github.leekin2.xhyperisland.compose.data.FlutterPrefsRepository
 import io.github.leekin2.xhyperisland.compose.data.InstalledApp
 import io.github.leekin2.xhyperisland.compose.data.InstalledAppsRepository
 import io.github.leekin2.xhyperisland.compose.data.MediaNotificationSettings
 import io.github.leekin2.xhyperisland.compose.data.NotificationChannelInfo
 import io.github.leekin2.xhyperisland.compose.data.NotificationChannelsRepository
+import io.github.leekin2.xhyperisland.compose.data.channel.ChannelSettings
+import io.github.leekin2.xhyperisland.compose.data.channel.ChannelSettingsPatch
+import io.github.leekin2.xhyperisland.compose.data.channel.OPTION_DEFAULT
+import io.github.leekin2.xhyperisland.compose.data.channel.OPTION_OFF
+import io.github.leekin2.xhyperisland.compose.data.channel.OPTION_ON
 import io.github.leekin2.xhyperisland.compose.theme.uiGlassPopupVisuals
+import io.github.leekin2.xhyperisland.data.ConfigStorageSchema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,6 +100,66 @@ import top.yukonga.miuix.kmp.icon.symbol.Next
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
+private enum class AppStayChoice {
+    Default,
+    Short,
+    Normal,
+    KeepUntilRead,
+    Custom,
+}
+
+private fun resolveAppStayChoice(
+    appDefaults: AppChannelDefaults,
+    settingsList: List<ChannelSettings>,
+): AppStayChoice {
+    val effective = if (settingsList.isEmpty()) {
+        listOf(appDefaults.timeout to appDefaults.keepUntilRead)
+    } else {
+        settingsList.map { ch ->
+            val timeout = if (ch.timeout != ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT) ch.timeout else appDefaults.timeout
+            val keep = if (ch.keepUntilRead != OPTION_DEFAULT) ch.keepUntilRead else appDefaults.keepUntilRead
+            timeout to keep
+        }
+    }
+    val allDefault = effective.all { (t, k) ->
+        t == ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT && k == OPTION_DEFAULT
+    }
+    if (allDefault) return AppStayChoice.Default
+    val allKeep = effective.all { (t, k) ->
+        t == ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT && k == OPTION_ON
+    }
+    if (allKeep) return AppStayChoice.KeepUntilRead
+    val allShort = effective.all { (t, k) -> t == "5" && k != OPTION_ON }
+    if (allShort) return AppStayChoice.Short
+    val allNormal = effective.all { (t, k) -> t == "10" && k != OPTION_ON }
+    if (allNormal) return AppStayChoice.Normal
+    return AppStayChoice.Custom
+}
+
+private enum class AppFocusChoice {
+    Default,
+    On,
+    Off,
+    Custom,
+}
+
+private fun resolveAppFocusChoice(
+    appDefaults: AppChannelDefaults,
+    settingsList: List<ChannelSettings>,
+): AppFocusChoice {
+    val effective = if (settingsList.isEmpty()) {
+        listOf(appDefaults.focus)
+    } else {
+        settingsList.map { ch ->
+            if (ch.focus != OPTION_DEFAULT) ch.focus else appDefaults.focus
+        }
+    }
+    if (effective.all { it == OPTION_DEFAULT }) return AppFocusChoice.Default
+    if (effective.all { it == OPTION_ON }) return AppFocusChoice.On
+    if (effective.all { it == OPTION_OFF }) return AppFocusChoice.Off
+    return AppFocusChoice.Custom
+}
+
 @Composable
 internal fun NotificationChannelsPage(
     app: InstalledApp,
@@ -117,6 +187,9 @@ internal fun NotificationChannelsPage(
     var loading by remember(app.packageName) { mutableStateOf(true) }
     var rootMissing by remember(app.packageName) { mutableStateOf(false) }
     var refreshRevision by remember { mutableIntStateOf(0) }
+    var configRevision by remember { mutableIntStateOf(0) }
+    var showChannelsList by rememberSaveable(app.packageName) { mutableStateOf(false) }
+    var showMoreSection by rememberSaveable(app.packageName) { mutableStateOf(false) }
 
     val appIcon by produceState<ImageBitmap?>(
         appsRepository.cachedIcon(app.packageName),
@@ -170,9 +243,65 @@ internal fun NotificationChannelsPage(
                 enabledChannelIds = prefs.enabledChannelIds(app.packageName)
                 toastEnabled = prefs.isToastEnabled(app.packageName)
                 mediaSettings = prefs.mediaNotificationSettings(app.packageName)
+                configRevision++
             }
         }
         onDispose(removeListener)
+    }
+
+    val stayChoice = remember(channels, configRevision, app.packageName) {
+        resolveAppStayChoice(
+            appDefaults = prefs.appChannelDefaults(app.packageName),
+            settingsList = channels.map { prefs.channelSettings(app.packageName, it.id) },
+        )
+    }
+    val stayChoices = remember(stayChoice) {
+        buildList {
+            add(AppStayChoice.Default)
+            add(AppStayChoice.Short)
+            add(AppStayChoice.Normal)
+            add(AppStayChoice.KeepUntilRead)
+            if (stayChoice == AppStayChoice.Custom) add(AppStayChoice.Custom)
+        }
+    }
+    val focusChoice = remember(channels, configRevision, app.packageName) {
+        resolveAppFocusChoice(
+            appDefaults = prefs.appChannelDefaults(app.packageName),
+            settingsList = channels.map { prefs.channelSettings(app.packageName, it.id) },
+        )
+    }
+    val focusChoices = remember(focusChoice) {
+        buildList {
+            add(AppFocusChoice.Default)
+            add(AppFocusChoice.On)
+            add(AppFocusChoice.Off)
+            if (focusChoice == AppFocusChoice.Custom) add(AppFocusChoice.Custom)
+        }
+    }
+
+    fun applyFocusChoice(choice: AppFocusChoice) {
+        if (choice == AppFocusChoice.Custom) return
+        val focus = when (choice) {
+            AppFocusChoice.Default -> OPTION_DEFAULT
+            AppFocusChoice.On -> OPTION_ON
+            AppFocusChoice.Off -> OPTION_OFF
+            AppFocusChoice.Custom -> return
+        }
+        prefs.setAppFocusDefault(app.packageName, focus)
+        configRevision++
+    }
+
+    fun applyStayChoice(choice: AppStayChoice) {
+        if (choice == AppStayChoice.Custom) return
+        val (timeout, keepUntilRead) = when (choice) {
+            AppStayChoice.Default -> ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT to OPTION_DEFAULT
+            AppStayChoice.Short -> "5" to OPTION_OFF
+            AppStayChoice.Normal -> "10" to OPTION_OFF
+            AppStayChoice.KeepUntilRead -> ConfigStorageSchema.CHANNEL_TIMEOUT_DEFAULT to OPTION_ON
+            AppStayChoice.Custom -> return
+        }
+        prefs.setAppStayDefault(app.packageName, timeout = timeout, keepUntilRead = keepUntilRead)
+        configRevision++
     }
 
     fun setAllChannelsEnabled() {
@@ -195,7 +324,6 @@ internal fun NotificationChannelsPage(
             }
         }
         if (!enabled && next.isEmpty()) {
-            // An empty selection means every channel, so without the last one the app itself is switched off.
             appEnabled = false
             prefs.setAppEnabled(app.packageName, false)
             return
@@ -296,6 +424,16 @@ internal fun NotificationChannelsPage(
         stringResource(if (mediaSettings.enabled) R.string.enabled_option else R.string.disabled_option)
     }
     val toastStatus = stringResource(if (toastEnabled) R.string.enabled_option else R.string.disabled_option)
+    val activeChannelCount = if (channels.isEmpty()) 0 else {
+        if (enabledChannelIds.isEmpty()) channels.size
+        else channels.count { it.id in enabledChannelIds }
+    }
+    val typesSummary = when {
+        loading && channels.isEmpty() -> stringResource(R.string.status_report_loading)
+        rootMissing -> stringResource(R.string.cannot_read_channels)
+        channels.isEmpty() -> stringResource(R.string.no_channels_found)
+        else -> "$activeChannelCount / ${channels.size}"
+    }
 
     BarBlurHost {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -363,7 +501,8 @@ internal fun NotificationChannelsPage(
                                     icon = appIcon,
                                 )
                             }
-                            item(key = "app_enable_card") {
+                            // First screen: 4 essential controls (Show on island, Stay duration, Island card, Notification types).
+                            item(key = "app_essentials_card") {
                                 AppCard(modifier = Modifier.fillMaxWidth()) {
                                     PreferenceSwitch(
                                         title = stringResource(R.string.show_on_island),
@@ -376,102 +515,160 @@ internal fun NotificationChannelsPage(
                                             prefs.setAppEnabled(app.packageName, enabled)
                                         },
                                     )
-                                }
-                            }
-                            item(key = "app_extra_rows") {
-                                AppCard(modifier = Modifier.fillMaxWidth()) {
-                                    AppValueArrowRow(
-                                        title = stringResource(R.string.toast_mode),
-                                        value = toastStatus,
-                                        onClick = onOpenToastSettings,
-                                    )
-                                    AppValueArrowRow(
-                                        title = stringResource(R.string.media_notification),
-                                        value = mediaStatus,
-                                        onClick = onOpenMediaSettings,
-                                    )
-                                }
-                            }
-                            if (loading && channels.isEmpty() && !rootMissing) {
-                                item(key = "channels_loading") {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 48.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        CircularProgressIndicator()
+                                    val stayLabels = stayChoices.map { choice ->
+                                        when (choice) {
+                                            AppStayChoice.Default -> stringResource(R.string.default_option)
+                                            AppStayChoice.Short -> stringResource(R.string.message_stay_short)
+                                            AppStayChoice.Normal -> stringResource(R.string.message_stay_normal)
+                                            AppStayChoice.KeepUntilRead -> stringResource(R.string.keep_until_read)
+                                            AppStayChoice.Custom -> stringResource(R.string.message_stay_custom)
+                                        }
                                     }
+                                    PreferenceDropdown(
+                                        title = stringResource(R.string.home_message_stay_title),
+                                        summary = null,
+                                        icon = null,
+                                        items = stayLabels,
+                                        selectedIndex = stayChoices.indexOf(stayChoice).coerceAtLeast(0),
+                                        enabled = appEnabled,
+                                    ) { index ->
+                                        stayChoices.getOrNull(index)?.let(::applyStayChoice)
+                                    }
+                                    val focusLabels = focusChoices.map { choice ->
+                                        when (choice) {
+                                            AppFocusChoice.Default -> stringResource(R.string.default_option)
+                                            AppFocusChoice.On -> stringResource(R.string.enabled_option)
+                                            AppFocusChoice.Off -> stringResource(R.string.disabled_option)
+                                            AppFocusChoice.Custom -> stringResource(R.string.message_stay_custom)
+                                        }
+                                    }
+                                    PreferenceDropdown(
+                                        title = stringResource(R.string.focus_notification),
+                                        summary = stringResource(R.string.focus_notification_summary),
+                                        icon = null,
+                                        items = focusLabels,
+                                        selectedIndex = focusChoices.indexOf(focusChoice).coerceAtLeast(0),
+                                        enabled = appEnabled,
+                                    ) { index ->
+                                        focusChoices.getOrNull(index)?.let(::applyFocusChoice)
+                                    }
+                                    AppValueArrowRow(
+                                        title = stringResource(R.string.notification_types),
+                                        value = typesSummary,
+                                        onClick = { showChannelsList = !showChannelsList },
+                                    )
                                 }
-                            } else if (rootMissing) {
-                                item(key = "channels_no_root") {
-                                    AppCard(modifier = Modifier.fillMaxWidth()) {
-                                        Column(
+                            }
+                            item(key = "channels_expandable") {
+                                AnimatedVisibility(visible = showChannelsList) {
+                                    when {
+                                        loading && channels.isEmpty() && !rootMissing -> Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(18.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                .padding(vertical = 24.dp),
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            Text(
-                                                text = stringResource(R.string.cannot_read_channels),
-                                                color = MiuixTheme.colorScheme.onSurface,
-                                                style = MiuixTheme.textStyles.headline1,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.root_required_message),
-                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                style = MiuixTheme.textStyles.body2,
-                                            )
-                                            Spacer(Modifier.height(6.dp))
-                                            AppActionButton(
-                                                onClick = ::refresh,
-                                                colors = ButtonDefaults.buttonColorsPrimary(),
+                                            CircularProgressIndicator()
+                                        }
+                                        rootMissing -> AppCard(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(18.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Text(
-                                                    text = stringResource(R.string.retry),
-                                                    color = MiuixTheme.colorScheme.onPrimary,
+                                                    text = stringResource(R.string.cannot_read_channels),
+                                                    color = MiuixTheme.colorScheme.onSurface,
+                                                    style = MiuixTheme.textStyles.headline1,
+                                                    fontWeight = FontWeight.SemiBold,
                                                 )
+                                                Text(
+                                                    text = stringResource(R.string.root_required_message),
+                                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                    style = MiuixTheme.textStyles.body2,
+                                                )
+                                                Spacer(Modifier.height(6.dp))
+                                                AppActionButton(
+                                                    onClick = ::refresh,
+                                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.retry),
+                                                        color = MiuixTheme.colorScheme.onPrimary,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        channels.isEmpty() -> AppCard(modifier = Modifier.fillMaxWidth()) {
+                                            BasicComponent(
+                                                title = stringResource(R.string.no_channels_found),
+                                                summary = stringResource(R.string.no_channels_found_summary),
+                                                insideMargin = CHANNEL_ITEM_MARGIN,
+                                            )
+                                        }
+                                        else -> Column {
+                                            SectionTitle(stringResource(R.string.notification_types))
+                                            AppCard(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .alpha(if (appEnabled) 1f else 0.45f),
+                                            ) {
+                                                channels.forEach { channel ->
+                                                    val channelEnabled = appEnabled &&
+                                                        (enabledChannelIds.isEmpty() || channel.id in enabledChannelIds)
+                                                    val summary = channelSummary(channel)
+                                                    BasicComponent(
+                                                        title = channel.name,
+                                                        summary = summary,
+                                                        enabled = appEnabled,
+                                                        endActions = {
+                                                            Switch(
+                                                                checked = channelEnabled,
+                                                                enabled = appEnabled,
+                                                                onCheckedChange = { toggleChannel(channel.id, it) },
+                                                            )
+                                                        },
+                                                        insideMargin = CHANNEL_ITEM_MARGIN,
+                                                        onClick = { onOpenChannelSettings(channel) },
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            } else if (channels.isEmpty()) {
-                                item(key = "channels_empty") {
-                                    AppCard(modifier = Modifier.fillMaxWidth()) {
-                                        BasicComponent(
-                                            title = stringResource(R.string.no_channels_found),
-                                            summary = stringResource(R.string.no_channels_found_summary),
-                                            insideMargin = CHANNEL_ITEM_MARGIN,
-                                        )
-                                    }
-                                }
-                            } else {
-                                item(key = "channels_card") {
-                                    Column {
-                                        SectionTitle(stringResource(R.string.notification_types))
-                                        AppCard(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .alpha(if (appEnabled) 1f else 0.45f),
-                                        ) {
-                                            channels.forEach { channel ->
-                                                val channelEnabled = appEnabled &&
-                                                    (enabledChannelIds.isEmpty() || channel.id in enabledChannelIds)
-                                                val summary = channelSummary(channel)
-                                                BasicComponent(
-                                                    title = channel.name,
-                                                    summary = summary,
-                                                    enabled = appEnabled,
-                                                    endActions = {
-                                                        Switch(
-                                                            checked = channelEnabled,
-                                                            enabled = appEnabled,
-                                                            onCheckedChange = { toggleChannel(channel.id, it) },
+                            }
+                            // Everything else behind a single "More" entry.
+                            item(key = "app_more_entry") {
+                                AppCard(modifier = Modifier.fillMaxWidth()) {
+                                    AppValueArrowRow(
+                                        title = stringResource(R.string.app_detail_more),
+                                        value = "",
+                                        onClick = { showMoreSection = !showMoreSection },
+                                    )
+                                    AnimatedVisibility(visible = showMoreSection) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            AppValueArrowRow(
+                                                title = stringResource(R.string.toast_mode),
+                                                value = toastStatus,
+                                                onClick = onOpenToastSettings,
+                                            )
+                                            AppValueArrowRow(
+                                                title = stringResource(R.string.media_notification),
+                                                value = mediaStatus,
+                                                onClick = onOpenMediaSettings,
+                                            )
+                                            if (channels.isNotEmpty() && appEnabled) {
+                                                AppValueArrowRow(
+                                                    title = stringResource(R.string.batch_channel_settings),
+                                                    value = "",
+                                                    onClick = {
+                                                        val existingIds = channels.mapTo(HashSet()) { it.id }
+                                                        onOpenBatchChannelSettings(
+                                                            if (enabledChannelIds.isEmpty()) existingIds
+                                                            else enabledChannelIds.filterTo(HashSet()) { it in existingIds },
                                                         )
                                                     },
-                                                    insideMargin = CHANNEL_ITEM_MARGIN,
-                                                    onClick = { onOpenChannelSettings(channel) },
                                                 )
                                             }
                                         }
@@ -550,14 +747,16 @@ private fun AppValueArrowRow(
         title = title,
         endActions = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = value,
-                    modifier = Modifier.padding(end = 8.dp),
-                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (value.isNotEmpty()) {
+                    Text(
+                        text = value,
+                        modifier = Modifier.padding(end = 8.dp),
+                        fontSize = MiuixTheme.textStyles.body2.fontSize,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Icon(
                     imageVector = MiuixIcons.Symbol.Next.imageVector,
                     contentDescription = null,

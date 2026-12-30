@@ -9,6 +9,7 @@ import io.github.leekin2.xhyperisland.utils.IslandBehaviorConfig
 import io.github.leekin2.xhyperisland.utils.IslandWidthPreferences
 import io.github.leekin2.xhyperisland.utils.KEEP_ISLAND_MASTER_KEY
 import io.github.leekin2.xhyperisland.utils.PrivacyIslandOptions
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.behavior.IslandSwipeActionHook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,7 +47,12 @@ class HookGatesTest {
                 "pref_small_island_glow" to false,
                 "pref_bluetooth_island_outer_glow" to false,
                 "pref_charge_island_outer_glow" to false,
+                "pref_hotspot_island" to false,
+                "pref_hide_status_bar" to false,
                 CorePrefKeys.PREF_XIAOMI_REPLY_BOX to false,
+                CorePrefKeys.PREF_CALL_ISLAND to false,
+                CorePrefKeys.PREF_RECENT_MESSAGES to false,
+                CorePrefKeys.PREF_DEFAULT_KEEP_UNTIL_READ to false,
                 "pref_island_blur_small_enabled" to false,
                 "pref_island_blur_big_enabled" to false,
                 "pref_island_blur_expand_enabled" to false,
@@ -122,6 +128,7 @@ class HookGatesTest {
                 "island_outer_glow" to listOf("default", "off"),
                 "forward" to listOf("false"),
                 "block" to listOf("false"),
+                "keep_until_read" to listOf("default", "off"),
             ),
         )
         assertTrue(HookGates.needed(defaults).isEmpty())
@@ -142,8 +149,14 @@ class HookGatesTest {
             HookGroup.BLUETOOTH_ISLAND to FakeSettings(booleans = mapOf("pref_bluetooth_island" to true)),
             HookGroup.HEART_RATE_ISLAND to FakeSettings(booleans = mapOf("pref_heart_rate_island" to true)),
             HookGroup.CHARGE_ISLAND to FakeSettings(booleans = mapOf("pref_charge_island" to true)),
+            HookGroup.HOTSPOT_ISLAND to FakeSettings(booleans = mapOf("pref_hotspot_island" to true)),
+            HookGroup.HIDE_STATUS_BAR to FakeSettings(booleans = mapOf("pref_hide_status_bar" to true)),
+            HookGroup.STATUS_BAR_ICONS to FakeSettings(ints = mapOf("pref_status_bar_icon_scale" to 90)),
             HookGroup.MUSIC_SPECTRUM to FakeSettings(booleans = mapOf("pref_music_island_spectrum" to true)),
             HookGroup.XIAOMI_REPLY_BOX to FakeSettings(booleans = mapOf(CorePrefKeys.PREF_XIAOMI_REPLY_BOX to true)),
+            HookGroup.CALL_ISLAND to FakeSettings(booleans = mapOf(CorePrefKeys.PREF_CALL_ISLAND to true)),
+            HookGroup.RECORDER_FOCUS to FakeSettings(booleans = mapOf("pref_screen_recorder_island" to true)),
+            HookGroup.RECENT_MESSAGES to FakeSettings(booleans = mapOf(CorePrefKeys.PREF_RECENT_MESSAGES to true)),
             HookGroup.MARQUEE to FakeSettings(strings = mapOf("pref_generic_whitelist" to "com.whatsapp")),
             HookGroup.TEXT_SIZE to FakeSettings(ints = mapOf("pref_island_text_scale" to 110)),
             HookGroup.WIDTH to FakeSettings(ints = mapOf("pref_small_island_width" to 40)),
@@ -284,6 +297,28 @@ class HookGatesTest {
                     strings = mapOf(CatDenSettings.DISPLAY_MODE to CatDenSettings.SEPARATE),
                 ),
             ),
+        )
+    }
+
+    @Test
+    fun keepUntilReadOpensSwipeGateAndResolvesHideWithoutExplicitSwipePref() {
+        assertEquals(
+            setOf(HookGroup.SWIPE),
+            HookGates.needed(
+                FakeSettings(booleans = mapOf(CorePrefKeys.PREF_DEFAULT_KEEP_UNTIL_READ to true)),
+            ),
+        )
+        assertEquals(
+            setOf(HookGroup.SWIPE),
+            HookGates.needed(
+                FakeSettings(appVals = mapOf("keep_until_read" to listOf("default", "on"))),
+            ),
+        )
+        assertEquals("hide_island", IslandSwipeActionHook.resolveEffectiveSwipeAction("none", keepUntilRead = true))
+        assertEquals("none", IslandSwipeActionHook.resolveEffectiveSwipeAction("none", keepUntilRead = false))
+        assertEquals(
+            "cancel_notification",
+            IslandSwipeActionHook.resolveEffectiveSwipeAction("cancel_notification", keepUntilRead = true),
         )
     }
 }

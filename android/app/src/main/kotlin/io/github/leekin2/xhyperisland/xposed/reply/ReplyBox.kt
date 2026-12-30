@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.LayerDrawable
 import android.graphics.ColorFilter
 import android.graphics.Outline
 import android.graphics.Paint
@@ -22,8 +23,10 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
@@ -39,10 +42,13 @@ import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -53,6 +59,7 @@ import io.github.leekin2.xhyperisland.xposed.utils.moduleContext
 import io.github.leekin2.xhyperisland.xposed.utils.safely
 import io.github.leekin2.xhyperisland.xposed.utils.safelyOr
 import java.util.Locale
+import java.util.function.Consumer
 
 /**
  * Floating dark island-style reply card built entirely in code (no System UI layout inflation).
@@ -76,10 +83,13 @@ class ReplyBox(
         val replyHint: String?,
         val avatar: Icon?,
         val draft: String,
+        val quickReplies: List<String> = emptyList(),
+        val recentLines: List<String> = emptyList(),
+        val glassStyle: ReplyGlassStyle = ReplyGlassStyle.solidBlack(),
     )
 
     interface Callbacks {
-        fun onSend(chat: Long, text: String): ReplySender.Result
+        fun onSend(chat: Long, text: String, preserveDraft: Boolean = false): ReplySender.Result
         fun onOpenChat(chat: Long)
         fun onDraftChanged(chat: Long, draft: String)
         fun onClosed(chat: Long)
@@ -88,25 +98,43 @@ class ReplyBox(
     private val resContext: Context =
         if (context.packageName == MODULE_PKG) context else context.moduleContext()
     private val mainHandler = SafeHandler(TAG)
+    private val quickReplyGuard = QuickReplyTapGuard()
 
     private var currentContent: Content = initialContent
     private var suppressWatcher = false
     private var sentSuccessfully = false
+    private var sentFromQuickReply = false
     private var shownAtUptimeMs = 0L
     private var dismissReceiverRegistered = false
     private var configCallbackRegistered = false
+    private var blurListenerRegistered = false
+    private var blurEnabledListener: Consumer<Boolean>? = null
+    private var activeStyle: ReplyGlassStyle = initialContent.glassStyle
 
     private lateinit var rootCard: LinearLayout
+    private lateinit var rootCardBackground: GradientDrawable
+    private var cardBlurDrawable: Drawable? = null
     private lateinit var headerRow: LinearLayout
     private lateinit var avatarView: ImageView
     private lateinit var titleView: TextView
     private lateinit var messageView: TextView
+    private lateinit var messageListContainer: LinearLayout
     private lateinit var errorRow: LinearLayout
     private lateinit var errorLabelView: TextView
     private lateinit var openChatButton: TextView
+    private lateinit var quickReplyScroll: HorizontalScrollView
+    private lateinit var quickReplyRow: LinearLayout
+    private val quickReplyButtons = mutableListOf<TextView>()
+    private var boundQuickRepliesChat: Long? = null
+    private var boundQuickReplies: List<String> = emptyList()
+    private var boundQuickRepliesRtl: Boolean? = null
+    private var boundQuickRepliesStyleMode: ReplyGlassStyle.Mode? = null
     private lateinit var inputRow: LinearLayout
     private lateinit var inputView: EditText
+    private lateinit var inputBackground: GradientDrawable
     private lateinit var sendButton: ImageButton
+    private lateinit var sendBgActiveDrawable: GradientDrawable
+    private lateinit var sendBgDisabledDrawable: GradientDrawable
     private lateinit var sendBgActive: Drawable
     private lateinit var sendBgDisabled: Drawable
 
@@ -120,6 +148,11 @@ class ReplyBox(
                             return@safely
                         }
                         dismissSafely()
+                    }
+                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                        if (isShowing) {
+                            refreshSurfaceForEnvironment()
+                        }
                     }
                 }
             }
@@ -157,21 +190,27 @@ class ReplyBox(
         bindContent(currentContent, replaceInput = true)
         applyAdaptiveLayout()
         configureWindow()
+        applySurfaceStyle(currentContent.glassStyle)
         applyWindowLayout()
 
         setOnShowListener {
             safely(TAG) {
+                if (!isShowing || sentSuccessfully) return@safely
                 shownAtUptimeMs = SystemClock.uptimeMillis()
+                quickReplyGuard.onBoxShown(currentContent.chat, shownAtUptimeMs)
+                applyQuickRepliesLocked(false)
                 focusAndShowIme()
             }
         }
         setOnDismissListener {
             safely(TAG) {
+                releaseCardBlur()
                 unregisterLifecycleObservers()
-                if (!sentSuccessfully) {
+                if (!sentSuccessfully || sentFromQuickReply) {
                     val currentDraft = inputView.text?.toString().orEmpty()
                     callbacks.onDraftChanged(currentContent.chat, currentDraft)
                 }
+                quickReplyGuard.reset()
                 callbacks.onClosed(currentContent.chat)
             }
         }
@@ -181,14 +220,22 @@ class ReplyBox(
         super.onStart()
         safely(TAG) {
             shownAtUptimeMs = SystemClock.uptimeMillis()
+            if (!sentSuccessfully) {
+                quickReplyGuard.onBoxShown(currentContent.chat, shownAtUptimeMs)
+                applyQuickRepliesLocked(false)
+            }
             registerLifecycleObservers()
             applyAdaptiveLayout()
+            applySurfaceStyle(currentContent.glassStyle)
             applyWindowLayout()
         }
     }
 
     override fun onStop() {
         safely(TAG) {
+            quickReplyGuard.lock()
+            applyQuickRepliesLocked(true)
+            releaseCardBlur()
             unregisterLifecycleObservers()
         }
         super.onStop()
@@ -228,10 +275,14 @@ class ReplyBox(
                 val previousDraft = inputView.text?.toString().orEmpty()
                 callbacks.onDraftChanged(currentContent.chat, previousDraft)
                 sentSuccessfully = false
+                sentFromQuickReply = false
             }
+            quickReplyGuard.onChatUpdated(newContent.chat, SystemClock.uptimeMillis())
             currentContent = newContent
             if (!::rootCard.isInitialized) return@safely
             bindContent(newContent, replaceInput = !sameChat)
+            applyAdaptiveLayout()
+            applySurfaceStyle(newContent.glassStyle)
             if (!sameChat) {
                 hideError()
                 focusAndShowIme()
@@ -243,6 +294,8 @@ class ReplyBox(
 
     fun dismissSafely() {
         safely(TAG) {
+            quickReplyGuard.lock()
+            applyQuickRepliesLocked(true)
             hideIme()
             if (isShowing) dismiss()
         }
@@ -253,15 +306,31 @@ class ReplyBox(
         val isRtl = resContext.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         val dir = if (isRtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
 
+        rootCardBackground = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(CARD_CORNER_DP).toFloat()
+            setColor(COLOR_CARD_BG)
+            setStroke(dp(1), COLOR_CARD_STROKE)
+        }
         rootCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = dir
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(CARD_CORNER_DP).toFloat()
-                setColor(COLOR_CARD_BG)
-                setStroke(dp(1), COLOR_CARD_STROKE)
+            background = rootCardBackground
+            // The rounded shape stays the outline when a blur layer is put under it.
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    safely(TAG) {
+                        outline.setRoundRect(0, 0, view.width, view.height, dp(CARD_CORNER_DP).toFloat())
+                        // The window ends at the card, so a shadow would show as a cut-off square.
+                        outline.alpha = 0f
+                    }
+                }
             }
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = safely(TAG) { applySurfaceStyle(activeStyle) }
+                // The blur belongs to the window the card was attached to.
+                override fun onViewDetachedFromWindow(v: View) = safely(TAG) { releaseCardBlur() }
+            })
             elevation = dp(12).toFloat()
             clipToOutline = true
             isClickable = true
@@ -327,8 +396,21 @@ class ReplyBox(
             }
         }
 
+        messageListContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = dir
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(3)
+            }
+        }
+
         textColumn.addView(titleView)
         textColumn.addView(messageView)
+        textColumn.addView(messageListContainer)
         headerRow.addView(avatarView)
         headerRow.addView(textColumn)
 
@@ -379,6 +461,35 @@ class ReplyBox(
         errorRow.addView(errorLabelView)
         errorRow.addView(openChatButton)
 
+        quickReplyScroll = HorizontalScrollView(ctx).apply {
+            layoutDirection = dir
+            isHorizontalScrollBarEnabled = false
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(QUICK_REPLY_FADING_EDGE_DP))
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            isFillViewport = false
+            clipToPadding = false
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+
+        quickReplyRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = dir
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.START,
+            )
+        }
+        quickReplyScroll.addView(quickReplyRow)
+
         inputRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
@@ -409,6 +520,12 @@ class ReplyBox(
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
             InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
 
+        inputBackground = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(CONTROL_VISUAL_DP / 2).toFloat()
+            setColor(COLOR_INPUT_BG)
+            setStroke(dp(1), COLOR_INPUT_STROKE)
+        }
         inputView = EditText(ctx).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -417,12 +534,7 @@ class ReplyBox(
             )
             minHeight = dp(CONTROL_VISUAL_DP)
             setPaddingRelative(dp(16), dp(8), dp(16), dp(8))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(CONTROL_VISUAL_DP / 2).toFloat()
-                setColor(COLOR_INPUT_BG)
-                setStroke(dp(1), COLOR_INPUT_STROKE)
-            }
+            background = inputBackground
             setTextColor(COLOR_INPUT_TEXT)
             setHintTextColor(COLOR_INPUT_HINT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -471,20 +583,16 @@ class ReplyBox(
         inputTouchWrapper.addView(inputView)
 
         val circleInset = dp(CONTROL_INSET_DP)
-        sendBgActive = InsetDrawable(
-            GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(COLOR_SEND_ACTIVE)
-            },
-            circleInset,
-        )
-        sendBgDisabled = InsetDrawable(
-            GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(COLOR_SEND_DISABLED)
-            },
-            circleInset,
-        )
+        sendBgActiveDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(COLOR_SEND_ACTIVE)
+        }
+        sendBgDisabledDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(COLOR_SEND_DISABLED)
+        }
+        sendBgActive = InsetDrawable(sendBgActiveDrawable, circleInset)
+        sendBgDisabled = InsetDrawable(sendBgDisabledDrawable, circleInset)
 
         val sendSize = dp(MIN_TOUCH_DP)
         sendButton = ImageButton(ctx).apply {
@@ -508,14 +616,13 @@ class ReplyBox(
 
         rootCard.addView(headerRow)
         rootCard.addView(errorRow)
+        rootCard.addView(quickReplyScroll)
         rootCard.addView(inputRow)
     }
 
     private fun bindContent(content: Content, replaceInput: Boolean) {
         titleView.text = content.chatTitle
-        val formattedMessage = formatPreviewMessage(content)
-        messageView.text = formattedMessage
-        messageView.visibility = if (formattedMessage.isEmpty()) View.GONE else View.VISIBLE
+        bindMessages(content)
 
         if (content.avatar != null) {
             val loaded = runCatching { content.avatar.loadDrawable(context) }.getOrNull()
@@ -532,12 +639,340 @@ class ReplyBox(
             ?: str(R.string.island_reply_hint, "Reply")
         inputView.hint = hint
 
+        bindQuickReplies(content.chat, content.quickReplies)
+
         if (replaceInput) {
             suppressWatcher = true
             inputView.setText(content.draft)
             inputView.setSelection(content.draft.length)
             suppressWatcher = false
             updateSendButtonState(content.draft)
+        }
+    }
+
+    private fun bindQuickReplies(chat: Long, replies: List<String>) {
+        val clean = QuickReplies.sanitizeList(replies)
+        val isRtl = resContext.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        if (clean.isEmpty()) {
+            boundQuickRepliesChat = chat
+            boundQuickReplies = emptyList()
+            boundQuickRepliesRtl = null
+            quickReplyRow.removeAllViews()
+            quickReplyButtons.clear()
+            quickReplyScroll.visibility = View.GONE
+            return
+        }
+        if (!QuickReplies.shouldRebuildPills(
+                previousChat = boundQuickRepliesChat,
+                previousItems = boundQuickReplies,
+                previousRtl = boundQuickRepliesRtl,
+                nextChat = chat,
+                nextItems = clean,
+                nextRtl = isRtl,
+                hasViews = quickReplyButtons.isNotEmpty(),
+            ) && boundQuickRepliesStyleMode == activeStyle.mode
+        ) {
+            applyQuickRepliesLocked(quickReplyGuard.isLocked())
+            return
+        }
+
+        quickReplyRow.removeAllViews()
+        quickReplyButtons.clear()
+        boundQuickRepliesChat = chat
+        boundQuickReplies = clean
+        boundQuickRepliesRtl = isRtl
+        boundQuickRepliesStyleMode = activeStyle.mode
+
+        val ctx = context
+        val dir = if (isRtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        quickReplyScroll.layoutDirection = dir
+        quickReplyRow.layoutDirection = dir
+        quickReplyScroll.visibility = View.VISIBLE
+
+        clean.forEachIndexed { index, replyText ->
+            val pill = TextView(ctx).apply {
+                text = replyText
+                contentDescription = formatQuickReplyCd(replyText)
+                setTextColor(COLOR_CHIP_TEXT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 1
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                layoutDirection = dir
+                textDirection = View.TEXT_DIRECTION_LOCALE
+                minHeight = dp(QUICK_REPLY_TOUCH_DP)
+                minWidth = dp(QUICK_REPLY_MIN_WIDTH_DP)
+                maxWidth = dp(QUICK_REPLY_MAX_WIDTH_DP)
+                setPaddingRelative(dp(14), dp(8), dp(14), dp(8))
+                background = createQuickReplyBackground()
+                isClickable = true
+                isFocusable = true
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        safely(TAG) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            info.className = Button::class.java.name
+                        }
+                    }
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    if (index > 0) marginStart = dp(8)
+                }
+                setOnClickListener {
+                    safely(TAG) {
+                        triggerQuickReply(chat, replyText)
+                    }
+                }
+            }
+            quickReplyButtons += pill
+            quickReplyRow.addView(pill)
+        }
+        applyQuickRepliesLocked(quickReplyGuard.isLocked())
+        quickReplyScroll.post {
+            safely(TAG) {
+                val targetX = QuickReplies.initialScrollX(isRtl, quickReplyRow.width, quickReplyScroll.width)
+                quickReplyScroll.scrollTo(targetX, 0)
+            }
+        }
+    }
+
+    private fun createQuickReplyBackground(): Drawable {
+        val radius = dp(QUICK_REPLY_CORNER_DP).toFloat()
+        val insetV = dp(QUICK_REPLY_INSET_DP)
+        fun pill(fill: Int, stroke: Int): Drawable = InsetDrawable(
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radius
+                setColor(fill)
+                setStroke(dp(1), stroke)
+            },
+            0,
+            insetV,
+            0,
+            insetV,
+        )
+        return StateListDrawable().apply {
+            addState(
+                intArrayOf(-android.R.attr.state_enabled),
+                pill(activeStyle.chipDisabledBgArgb, COLOR_CHIP_DISABLED_STROKE),
+            )
+            addState(
+                intArrayOf(android.R.attr.state_pressed),
+                pill(activeStyle.chipPressedBgArgb, activeStyle.chipStrokeArgb),
+            )
+            addState(
+                intArrayOf(),
+                pill(activeStyle.chipBgArgb, activeStyle.chipStrokeArgb),
+            )
+        }
+    }
+
+    private fun maxVisibleRecentLines(): Int {
+        val cfg = context.resources.configuration
+        val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val fontScale = cfg.fontScale.coerceAtLeast(1f)
+        val largeFont = fontScale >= 1.45f
+        val smallHeight = cfg.screenHeightDp in 1..520
+        return when {
+            isLandscape || smallHeight -> 2
+            largeFont -> 3
+            else -> 5
+        }
+    }
+
+    private fun bindMessages(content: Content) {
+        val recent = content.recentLines.filter { it.isNotBlank() }
+        if (recent.size >= 2) {
+            messageView.visibility = View.GONE
+            messageListContainer.visibility = View.VISIBLE
+            val limit = maxVisibleRecentLines()
+            val visibleLines = if (recent.size > limit) recent.takeLast(limit) else recent
+            val isRtl = resContext.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val dir = if (isRtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            messageListContainer.layoutDirection = dir
+            messageListContainer.removeAllViews()
+            visibleLines.forEachIndexed { idx, line ->
+                val lineView = TextView(context).apply {
+                    text = line
+                    setTextColor(activeStyle.messageColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    maxLines = 1
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    layoutDirection = dir
+                    textDirection = View.TEXT_DIRECTION_LOCALE
+                    includeFontPadding = false
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        if (idx > 0) topMargin = dp(2)
+                    }
+                }
+                messageListContainer.addView(lineView)
+            }
+            return
+        }
+
+        messageListContainer.visibility = View.GONE
+        messageListContainer.removeAllViews()
+        val formattedMessage = formatPreviewMessage(content)
+        messageView.text = formattedMessage
+        messageView.visibility = if (formattedMessage.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun applySurfaceStyle(style: ReplyGlassStyle) {
+        activeStyle = style
+        if (!::rootCard.isInitialized) return
+        rootCardBackground.setColor(style.cardBgArgb)
+        rootCardBackground.setStroke(dp(1), style.cardStrokeArgb)
+        inputBackground.setColor(style.inputBgArgb)
+        inputBackground.setStroke(dp(1), style.inputStrokeArgb)
+        titleView.setTextColor(style.titleColor)
+        messageView.setTextColor(style.messageColor)
+        for (i in 0 until messageListContainer.childCount) {
+            (messageListContainer.getChildAt(i) as? TextView)?.setTextColor(style.messageColor)
+        }
+        inputView.setTextColor(style.inputTextColor)
+        inputView.setHintTextColor(style.inputHintColor)
+        sendBgActiveDrawable.setColor(style.sendActiveBg)
+        sendBgDisabledDrawable.setColor(style.sendDisabledBg)
+        updateSendButtonState(inputView.text?.toString().orEmpty())
+        if (boundQuickRepliesStyleMode != style.mode && currentContent.quickReplies.isNotEmpty()) {
+            bindQuickReplies(currentContent.chat, currentContent.quickReplies)
+        }
+        applyCardBlur(style)
+    }
+
+    /**
+     * Blurs exactly the rounded card, not the rectangle of the window. `Window.setBackgroundBlurRadius`
+     * has no effect here: it needs a theme with `windowIsTranslucent`, which a dialog does not have.
+     * Without a working blur the card turns nearly opaque, or the text behind it would show through.
+     */
+    private fun applyCardBlur(style: ReplyGlassStyle) {
+        if (style.mode != ReplyGlassStyle.Mode.WINDOW_BLUR || style.blurRadiusPx <= 0) {
+            releaseCardBlur()
+            return
+        }
+        val blur = cardBlurDrawable ?: createCardBlur()
+        if (blur == null) {
+            rootCardBackground.setColor(style.withoutBlur().cardBgArgb)
+            return
+        }
+        val ready = runCatching {
+            blur.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType)
+                .invoke(blur, dp(CARD_CORNER_DP).toFloat())
+            blur.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
+                .invoke(blur, style.blurRadiusPx)
+        }.isSuccess
+        if (!ready) {
+            if (cardBlurDrawable !== blur) {
+                clearBlurDrawable(blur)
+            }
+            releaseCardBlur()
+            rootCardBackground.setColor(style.withoutBlur().cardBgArgb)
+            return
+        }
+        if (cardBlurDrawable !== blur) {
+            cardBlurDrawable = blur
+            // The blur clears what lies under it, so it has to be the lowest layer.
+            rootCard.background = LayerDrawable(arrayOf(blur, rootCardBackground))
+        }
+    }
+
+    /** Only works while the card is attached; System UI may use this hidden API, the app's own demo may not. */
+    private fun createCardBlur(): Drawable? {
+        if (Build.VERSION.SDK_INT < 31 || !rootCard.isAttachedToWindow) return null
+        return runCatching {
+            val viewRoot = View::class.java.getMethod("getViewRootImpl").invoke(rootCard) ?: return null
+            viewRoot.javaClass.getMethod("createBackgroundBlurDrawable").invoke(viewRoot) as? Drawable
+        }.getOrNull()
+    }
+
+    private fun clearBlurDrawable(drawable: Drawable?) {
+        drawable ?: return
+        runCatching {
+            drawable.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
+                .invoke(drawable, 0)
+        }
+        runCatching {
+            drawable.setVisible(false, false)
+        }
+    }
+
+    private fun releaseCardBlur() {
+        val old = cardBlurDrawable ?: return
+        cardBlurDrawable = null
+        clearBlurDrawable(old)
+        rootCard.background = rootCardBackground
+    }
+
+    private fun refreshSurfaceForEnvironment(crossWindowBlurOverride: Boolean? = null) {
+        val snapshot = currentContent.glassStyle.sourceSnapshot
+        if (!snapshot.isCustomGlass) return
+        val baseEnv = ReplyGlassStyle.readEnvironment(context)
+        val env = if (crossWindowBlurOverride != null) {
+            baseEnv.copy(crossWindowBlurEnabled = crossWindowBlurOverride)
+        } else {
+            baseEnv
+        }
+        applySurfaceStyle(ReplyGlassStyle.resolve(snapshot, env))
+    }
+
+    private fun formatQuickReplyCd(replyText: String): String =
+        runCatching { resContext.getString(R.string.island_quick_reply_send_cd, replyText) }
+            .getOrDefault(replyText)
+
+    private fun applyQuickRepliesLocked(locked: Boolean) {
+        val enabled = !locked
+        val alpha = if (enabled) 1f else 0.5f
+        for (button in quickReplyButtons) {
+            button.isEnabled = enabled
+            button.alpha = alpha
+        }
+    }
+
+    private fun triggerQuickReply(pillChat: Long, replyText: String) {
+        if (!isShowing || sentSuccessfully) return
+        val activeChat = currentContent.chat
+        if (pillChat != activeChat) return
+        val cleanText = QuickReplies.sanitizeItem(replyText) ?: return
+        if (!quickReplyGuard.tryConsumeTap(activeChat, SystemClock.uptimeMillis())) return
+        applyQuickRepliesLocked(true)
+
+        if (isKeyguardLocked()) {
+            dismissSafely()
+            callbacks.onOpenChat(activeChat)
+            return
+        }
+
+        val hasDraft = inputView.text?.toString().orEmpty().isNotBlank()
+        when (callbacks.onSend(activeChat, cleanText, preserveDraft = true)) {
+            ReplySender.Result.Sent -> {
+                sentSuccessfully = true
+                sentFromQuickReply = true
+                dismissSafely()
+            }
+            ReplySender.Result.Canceled,
+            is ReplySender.Result.Failed,
+            -> {
+                if (!hasDraft) {
+                    suppressWatcher = true
+                    inputView.setText(cleanText)
+                    inputView.setSelection(cleanText.length)
+                    suppressWatcher = false
+                    updateSendButtonState(cleanText)
+                }
+                showError()
+                if (isShowing && quickReplyGuard.rearm(activeChat, SystemClock.uptimeMillis())) {
+                    applyQuickRepliesLocked(false)
+                }
+            }
         }
     }
 
@@ -560,7 +995,7 @@ class ReplyBox(
     }
 
     private fun triggerSend() {
-        if (sentSuccessfully) return
+        if (!isShowing || sentSuccessfully) return
         val text = inputView.text?.toString().orEmpty()
         if (text.trim().isEmpty()) return
         if (isKeyguardLocked()) {
@@ -569,9 +1004,12 @@ class ReplyBox(
             callbacks.onOpenChat(chat)
             return
         }
-        when (callbacks.onSend(currentContent.chat, text)) {
+        when (callbacks.onSend(currentContent.chat, text, preserveDraft = false)) {
             ReplySender.Result.Sent -> {
                 sentSuccessfully = true
+                sentFromQuickReply = false
+                quickReplyGuard.lock()
+                applyQuickRepliesLocked(true)
                 dismissSafely()
             }
             ReplySender.Result.Canceled,
@@ -587,7 +1025,7 @@ class ReplyBox(
         val text = inputView.text?.toString()?.takeIf { it.isNotBlank() } ?: return
         runCatching {
             context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("xHyperIsland", text))
+                ?.setPrimaryClip(ClipData.newPlainText("HyperXland", text))
         }
     }
 
@@ -631,13 +1069,24 @@ class ReplyBox(
             largeFont -> 2
             else -> 3
         }
+        if (currentContent.recentLines.size >= 2) {
+            bindMessages(currentContent)
+        }
         inputView.maxLines = when {
             isLandscape -> 2
             largeFont -> 3
             else -> 4
         }
+        val hasQuickReplies = quickReplyScroll.visibility == View.VISIBLE
+        (quickReplyScroll.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            lp.topMargin = dp(if (isLandscape || largeFont) 6 else 8)
+            quickReplyScroll.layoutParams = lp
+        }
         (inputRow.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.topMargin = dp(if (isLandscape || largeFont) 6 else 10)
+            lp.topMargin = when {
+                hasQuickReplies -> dp(if (isLandscape || largeFont) 4 else 6)
+                else -> dp(if (isLandscape || largeFont) 6 else 10)
+            }
             inputRow.layoutParams = lp
         }
     }
@@ -735,6 +1184,7 @@ class ReplyBox(
                 val filter = IntentFilter().apply {
                     addAction(Intent.ACTION_SCREEN_OFF)
                     addAction(ACTION_CLOSE_SYSTEM_DIALOGS)
+                    addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 }
                 if (Build.VERSION.SDK_INT >= 33) {
                     appCtx.registerReceiver(systemDismissReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -751,6 +1201,20 @@ class ReplyBox(
                 configCallbackRegistered = true
             }
         }
+        if (Build.VERSION.SDK_INT >= 31 && !blurListenerRegistered && currentContent.glassStyle.sourceSnapshot.isCustomGlass) {
+            runCatching {
+                val wm = context.getSystemService(WindowManager::class.java) ?: return@runCatching
+                val listener = Consumer<Boolean> { blurAllowed ->
+                    safely(TAG) {
+                        if (!isShowing) return@safely
+                        refreshSurfaceForEnvironment(crossWindowBlurOverride = blurAllowed)
+                    }
+                }
+                wm.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
+                blurEnabledListener = listener
+                blurListenerRegistered = true
+            }
+        }
     }
 
     private fun unregisterLifecycleObservers() {
@@ -762,6 +1226,17 @@ class ReplyBox(
         if (configCallbackRegistered) {
             configCallbackRegistered = false
             runCatching { appCtx.unregisterComponentCallbacks(componentCallbacks) }
+        }
+        if (Build.VERSION.SDK_INT >= 31 && blurListenerRegistered) {
+            blurListenerRegistered = false
+            val listener = blurEnabledListener
+            blurEnabledListener = null
+            if (listener != null) {
+                runCatching {
+                    context.getSystemService(WindowManager::class.java)
+                        ?.removeCrossWindowBlurEnabledListener(listener)
+                }
+            }
         }
     }
 
@@ -892,6 +1367,12 @@ class ReplyBox(
         private const val MIN_TOUCH_DP = 48
         private const val CONTROL_VISUAL_DP = 40
         private const val CONTROL_INSET_DP = (MIN_TOUCH_DP - CONTROL_VISUAL_DP) / 2
+        private const val QUICK_REPLY_TOUCH_DP = 40
+        private const val QUICK_REPLY_MIN_WIDTH_DP = 48
+        private const val QUICK_REPLY_MAX_WIDTH_DP = 240
+        private const val QUICK_REPLY_FADING_EDGE_DP = 16
+        private const val QUICK_REPLY_CORNER_DP = 18
+        private const val QUICK_REPLY_INSET_DP = 3
         private const val SEND_ARROW_DP = 20
 
         /** First code point of [title] without splitting surrogate pairs; letters follow [locale] case. */
@@ -912,6 +1393,12 @@ class ReplyBox(
         private const val COLOR_INPUT_STROKE = 0x22FFFFFF
         private const val COLOR_INPUT_TEXT = 0xFFFFFFFF.toInt()
         private const val COLOR_INPUT_HINT = 0x8AFFFFFF.toInt()
+        private const val COLOR_CHIP_BG = 0xFF1F1F22.toInt()
+        private const val COLOR_CHIP_PRESSED_BG = 0xFF333338.toInt()
+        private const val COLOR_CHIP_DISABLED_BG = 0xFF161618.toInt()
+        private const val COLOR_CHIP_STROKE = 0x33FFFFFF
+        private const val COLOR_CHIP_DISABLED_STROKE = 0x1AFFFFFF
+        private const val COLOR_CHIP_TEXT = 0xFFF5F5F7.toInt()
         private const val COLOR_SEND_ACTIVE = 0xFF0D84FF.toInt()
         private const val COLOR_SEND_DISABLED = 0xFF2C3440.toInt()
         private const val COLOR_ERROR = 0xFFFF6B6B.toInt()

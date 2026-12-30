@@ -2,6 +2,7 @@ package io.github.leekin2.xhyperisland.xposed.hook.SystemUI.geometry
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class IslandWidthClampTest {
@@ -40,5 +41,16 @@ class IslandWidthClampTest {
             val updated = base + (key to value)
             assertNotEquals(initial, BigIslandMinWidthHook.readWidthSnapshot { k, def -> updated[k] ?: def })
         }
+    }
+
+    @Test
+    fun `content follows the island when a small one joins`() {
+        // Measured on a phone: a 493 px island moves from the screen's middle to x = 433.
+        assertEquals(-40.5f, BigIslandMinWidthHook.contentShiftWithSmall(473, 493, 433, 493, 1440)!!, 0.51f)
+        // Mirrored layout, and nothing to move.
+        assertEquals(41f, BigIslandMinWidthHook.contentShiftWithSmall(474, 492, 515, 492, 1440)!!, 0f)
+        assertEquals(0f, BigIslandMinWidthHook.contentShiftWithSmall(474, 492, 474, 492, 1440)!!, 0f)
+        // A tablet's island is not in the middle.
+        assertNull(BigIslandMinWidthHook.contentShiftWithSmall(100, 492, 60, 492, 2136))
     }
 }

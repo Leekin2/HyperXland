@@ -21,6 +21,7 @@ internal fun SystemSettingsHookPage(prefs: FlutterPrefsRepository, onBack: () ->
     val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
 
     val settingsEntry = rememberBooleanPreference(prefs, KEY_SETTINGS_HOME_ENTRY, FeatureDefaults.SETTINGS_HOME_ENTRY)
     val settingsEntryPosition = rememberStringPreference(
@@ -40,6 +41,7 @@ internal fun SystemSettingsHookPage(prefs: FlutterPrefsRepository, onBack: () ->
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = RESTART_SCOPE_SETTINGS,
+        restartDialogState = actions.restartDialogVisible,
     ) {
         item {
             SectionTitle(stringResource(R.string.config))
@@ -53,7 +55,7 @@ internal fun SystemSettingsHookPage(prefs: FlutterPrefsRepository, onBack: () ->
                     if (actions.request(value, listOf(PKG_SETTINGS), scopeFailed)) {
                         settingsEntry.value = value
                         prefs.putBoolean(KEY_SETTINGS_HOME_ENTRY, value)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 AnimatedVisibility(settingsEntry.value) {
@@ -65,7 +67,7 @@ internal fun SystemSettingsHookPage(prefs: FlutterPrefsRepository, onBack: () ->
                     ) { value ->
                         settingsEntrySameGroup.value = value
                         prefs.putBoolean(KEY_SETTINGS_HOME_ENTRY_SAME_GROUP, value)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 AnimatedVisibility(settingsEntry.value) {
@@ -87,7 +89,7 @@ internal fun SystemSettingsHookPage(prefs: FlutterPrefsRepository, onBack: () ->
                     ) { index ->
                         settingsEntryPosition.value = values[index]
                         prefs.putString(KEY_SETTINGS_HOME_ENTRY_POSITION, values[index])
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 AnimatedVisibility(settingsEntry.value) {

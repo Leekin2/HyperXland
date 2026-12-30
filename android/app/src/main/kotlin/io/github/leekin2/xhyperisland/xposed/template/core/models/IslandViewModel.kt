@@ -83,4 +83,16 @@ data class IslandViewModel(
     val dismissIsland: Boolean = false,
     /** 息屏显示图标；null 时渲染器回退到 [islandIcon]。 */
     val aodIcon: Icon? = null,
+    /** Chronometer start time (epoch ms) for `sameWidthDigitInfo.timerInfo` and `chatInfo.timerInfo`. */
+    val timerWhen: Long? = null,
+    /** Wall-clock reference paired with [timerWhen]. */
+    val timerSystemCurrent: Long? = null,
+    /** Renders the expanded card with HyperOS `chatInfo` (profile picture + title + content + optional timerInfo). */
+    val useChatInfoCard: Boolean = false,
+    /** Source app package name for `chatInfo.appIconPkg` so the card badge shows the calling app, not System UI. */
+    val appIconPkg: String? = null,
+    /** Optional `param_island.expandedTime` seconds so auto-expanded cards collapse at normal time. */
+    val expandedTimeSecs: Int? = null,
+    /** True when [focusContent] carries multiple recent unread message lines for the card. */
+    val multiLineCard: Boolean = false,
 )

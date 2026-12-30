@@ -15,6 +15,8 @@ internal object ReplyBoxTags {
     const val TAG_STRIP = 0x7f0f_5ee6
     const val TAG_STRIP_WATCH = 0x7f0f_5ee7
     const val TAG_SWAPPED_INPUT = 0x7f0f_5ee8
+    const val TAG_LAYOUT_WATCH = 0x7f0f_5ee9
+    const val TAG_APPLIED_CHIP_SIG = 0x7f0f_5eea
 
     /** Xiaomi's send blue (notification_reply_send_bg_enabled). */
     const val SEND_BLUE = 0xFF0D84FF.toInt()
@@ -30,6 +32,7 @@ internal object ReplyBoxTags {
         intArrayOf(8, 6),
         intArrayOf(7, 5),
         intArrayOf(6, 4),
+        intArrayOf(4, 4),
     )
 
     fun sizeKey(width: Int, height: Int): Long =

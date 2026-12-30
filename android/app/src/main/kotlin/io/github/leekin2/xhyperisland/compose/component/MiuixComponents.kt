@@ -225,9 +225,11 @@ private fun Modifier.pageControlSurface(
 internal fun CollapsingPage(
     title: String,
     subtitle: String = "",
+    navigationIcon: @Composable () -> Unit = {},
     actionIcon: ImageVector? = null,
     actionDescription: String = "",
     onAction: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     horizontalContentPadding: Dp = 14.dp,
     topContentPadding: Dp = 8.dp,
@@ -250,12 +252,14 @@ internal fun CollapsingPage(
                     largeTitle = title,
                     subtitle = subtitle,
                     scrollBehavior = scrollBehavior,
+                    navigationIcon = navigationIcon,
                     actions = {
                         if (actionIcon != null && onAction != null) {
                             PageTopBarIconButton(onClick = onAction) {
                                 Icon(actionIcon, actionDescription)
                             }
                         }
+                        actions()
                     },
                     bottomContent = topBarContent,
                 )

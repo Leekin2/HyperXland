@@ -11,7 +11,6 @@ import io.github.leekin2.xhyperisland.R
 import io.github.leekin2.xhyperisland.compose.component.AppCard
 import io.github.leekin2.xhyperisland.compose.component.DetailPage
 import io.github.leekin2.xhyperisland.compose.component.PreferenceSwitch
-import io.github.leekin2.xhyperisland.compose.component.SettingsActionWithArrow
 import io.github.leekin2.xhyperisland.compose.data.FlutterPrefsRepository
 import io.github.leekin2.xhyperisland.compose.data.rememberBooleanPreference
 import io.github.leekin2.xhyperisland.compose.service.UpdateService
@@ -22,7 +21,6 @@ import io.github.leekin2.xhyperisland.data.ScopePackages
 @Composable
 internal fun GeneralSettingsPage(
     prefs: FlutterPrefsRepository,
-    onOpenOnboarding: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -36,10 +34,6 @@ internal fun GeneralSettingsPage(
     DetailPage(title = stringResource(R.string.general_settings), onBack = onBack) {
         item {
             AppCard(modifier = Modifier.fillMaxWidth()) {
-                SettingsActionWithArrow(
-                    stringResource(R.string.open_onboarding),
-                    summary = stringResource(R.string.open_onboarding_summary),
-                ) { onOpenOnboarding() }
                 PreferenceSwitch(
                     stringResource(R.string.show_welcome),
                     stringResource(R.string.show_welcome_summary),

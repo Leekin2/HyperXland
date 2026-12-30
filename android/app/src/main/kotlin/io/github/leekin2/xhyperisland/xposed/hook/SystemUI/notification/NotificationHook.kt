@@ -7,8 +7,10 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -31,6 +33,8 @@ import io.github.leekin2.xhyperisland.xposed.diagnostics.StatusLog
 import io.github.leekin2.xhyperisland.xposed.hook.ActiveIslandDismissHook
 import io.github.leekin2.xhyperisland.xposed.hook.BaseHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.behavior.OpenCardHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HotspotIslandHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.HotspotNativeDetector
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.outline.IslandOuterGlowHook
 import io.github.leekin2.xhyperisland.xposed.hook.MarqueeHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.data.NotificationCountTracker
@@ -39,23 +43,29 @@ import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.proxy.Pr
 import io.github.leekin2.xhyperisland.xposed.islanddispatch.ButtonIsland
 import io.github.leekin2.xhyperisland.xposed.islanddispatch.IslandDispatcher
 import io.github.leekin2.xhyperisland.xposed.islanddispatch.definition.IslandDispatchContract
+import io.github.leekin2.xhyperisland.xposed.message.CallChronometerAnchor
+import io.github.leekin2.xhyperisland.xposed.message.CallDetector
 import io.github.leekin2.xhyperisland.xposed.message.CodeCopyButtonFilter
 import io.github.leekin2.xhyperisland.xposed.message.CodeFinder
+import io.github.leekin2.xhyperisland.xposed.message.TitleOnlyText
 import io.github.leekin2.xhyperisland.xposed.message.DownloadEtaTracker
 import io.github.leekin2.xhyperisland.xposed.message.DownloadProgressText
 import io.github.leekin2.xhyperisland.xposed.message.IslandRemovalTracker
 import io.github.leekin2.xhyperisland.xposed.message.IslandTime
+import io.github.leekin2.xhyperisland.xposed.message.LockscreenPrivacyPolicy
 import io.github.leekin2.xhyperisland.xposed.message.MediaKind
 import io.github.leekin2.xhyperisland.xposed.message.MessageContent
 import io.github.leekin2.xhyperisland.xposed.message.MessageGate
 import io.github.leekin2.xhyperisland.xposed.message.MessageText
 import io.github.leekin2.xhyperisland.xposed.message.NotificationReader
 import io.github.leekin2.xhyperisland.xposed.message.NotificationText
+import io.github.leekin2.xhyperisland.xposed.message.PersistentIslandManager
 import io.github.leekin2.xhyperisland.xposed.message.PostLedger
 import io.github.leekin2.xhyperisland.xposed.message.ProgressState
 import io.github.leekin2.xhyperisland.xposed.message.ProgressWords
 import io.github.leekin2.xhyperisland.xposed.message.ProxyTracker
 import io.github.leekin2.xhyperisland.xposed.message.RankingCache
+import io.github.leekin2.xhyperisland.xposed.message.RecentMessageHistory
 import io.github.leekin2.xhyperisland.xposed.utils.LocalNumbers
 import java.util.Locale
 import io.github.leekin2.xhyperisland.xposed.reply.ChatIdentity
@@ -66,6 +76,9 @@ import io.github.leekin2.xhyperisland.xposed.reply.ReplyExtractor
 import io.github.leekin2.xhyperisland.xposed.reply.ReplySelector
 import io.github.leekin2.xhyperisland.xposed.reply.ResolvedReply
 import io.github.leekin2.xhyperisland.xposed.reply.SmallWindow
+import io.github.leekin2.xhyperisland.xposed.renderer.image_text_with_buttons.ImageTextWithButtonsRenderer
+import io.github.leekin2.xhyperisland.xposed.renderer.image_text_with_buttons_wrap.ImageTextWithButtonsWrapRenderer
+import io.github.leekin2.xhyperisland.xposed.renderer.image_text_with_right_text_button.ImageTextWithRightTextButtonRenderer
 import io.github.leekin2.xhyperisland.xposed.renderer.islandColor
 import io.github.leekin2.xhyperisland.xposed.template.core.TemplateRegistry
 import io.github.leekin2.xhyperisland.xposed.template.core.filters.KeywordFilter
@@ -73,11 +86,13 @@ import io.github.leekin2.xhyperisland.xposed.template.core.models.NotifData
 import io.github.leekin2.xhyperisland.xposed.template.core.models.pickIcon
 import io.github.leekin2.xhyperisland.xposed.templates.NotificationCountIslandNotification
 import io.github.leekin2.xhyperisland.xposed.utils.SceneBehavior
+import io.github.leekin2.xhyperisland.xposed.templates.AINotificationIslandNotification
 import io.github.leekin2.xhyperisland.xposed.templates.NotificationIslandNotification
 import io.github.leekin2.xhyperisland.xposed.utils.HookUtils
 import io.github.leekin2.xhyperisland.xposed.utils.brief
 import io.github.leekin2.xhyperisland.xposed.utils.describeError
 import io.github.leekin2.xhyperisland.xposed.utils.moduleContext
+import io.github.leekin2.xhyperisland.xposed.utils.safely
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
@@ -113,7 +128,9 @@ object GenericProgressHook : BaseHook() {
     private const val FLAG_SILENT = 1 shl 17
     private const val SYSTEM_UI_PKG = "com.android.systemui"
     private const val NOTIF_ID_RANGE_MASK = 0x70000000
-    /** Own id range: 0x4 to 0x7 are used by the shared message slot, the other islands, counters and previews. */
+    /** Own id ranges: 0x2 for keep-until-read messages, 0x3 for live/call islands, 0x4..0x7 for shared/other/counters/previews. */
+    private const val KEEP_NOTIF_ID_BASE = 0x20000000
+    private const val KEEP_NOTIF_ID_MASK = 0x0fffffff
     private const val LIVE_NOTIF_ID_BASE = 0x30000000
     private const val LIVE_NOTIF_ID_MASK = 0x0fffffff
     private const val SUMMARY_FALLBACK_DELAY_MS = 700L
@@ -122,11 +139,53 @@ object GenericProgressHook : BaseHook() {
     private const val SUMMARY_WAIT_MS = 350L
     private val LIVE_CATEGORIES = setOf("navigation", "stopwatch", "workout")
 
+    private sealed class PersistentPayload {
+        data class Call(
+            val sbn: StatusBarNotification,
+            val sourcePkg: String,
+            val sourceChannelId: String,
+            val avatar: Icon?,
+        ) : PersistentPayload()
+
+        data class KeepMessage(
+            val sbn: StatusBarNotification,
+            val sourcePkg: String,
+            val sourceChannelId: String,
+            val content: MessageContent,
+            val avatar: Icon?,
+            val template: String,
+            val focusNotif: String,
+            val restoreLockscreen: String,
+            val readText: NotificationText?,
+            val replyChat: Long = 0L,
+        ) : PersistentPayload()
+    }
+
     override fun getTag() = TAG
 
     override fun onConfigChanged() {
         clearAllCaches()
         ReplyAction.onConfigChanged()
+        if (!ConfigManager.getBoolean(CorePrefKeys.PREF_RECENT_MESSAGES, false)) {
+            recentMessages.clear()
+        }
+        if (persistentManager.hasCallState && !ConfigManager.getBoolean(CorePrefKeys.PREF_CALL_ISLAND, false)) {
+            persistentManager.onSettingDisabled(PersistentIslandManager.Kind.CALL)
+        }
+        if (persistentManager.hasKeepState) {
+            val module = lastModuleRef
+            val whitelist = if (module != null) loadWhitelist(module) else null
+            persistentManager.pruneDisabled(PersistentIslandManager.Kind.KEEP_UNTIL_READ) { _, rawPayload ->
+                val payload = rawPayload as? PersistentPayload.KeepMessage ?: return@pruneDisabled false
+                if (whitelist != null) {
+                    val allowed = whitelist[payload.sourcePkg] ?: return@pruneDisabled false
+                    if (allowed.isNotEmpty() && payload.sourceChannelId !in allowed) return@pruneDisabled false
+                }
+                val focusNotif = resolveFocusNotif(payload.sourcePkg, payload.sourceChannelId)
+                focusNotif == "off" &&
+                    resolveStayPreferenceFor(payload.sourcePkg, payload.sourceChannelId).keepUntilRead
+            }
+        }
     }
 
     @Volatile private var cachedWhitelist: Map<String, Set<String>>? = null
@@ -152,18 +211,144 @@ object GenericProgressHook : BaseHook() {
 
     private val messageGate = MessageGate()
     private val postLedger = PostLedger()
+    private val recentMessages = RecentMessageHistory()
     /** System UI's own listener; it may clear whatever the user can clear in the panel. */
     @Volatile private var listenerRef: WeakReference<NotificationListenerService>? = null
     private val lastProgressCache = ConcurrentHashMap<String, Int>()
+    private val nativeHotspotKeys = ConcurrentHashMap.newKeySet<String>()
     private val downloadEtaTracker = DownloadEtaTracker()
     private val proxyTracker = ProxyTracker(MAX_TRACKED_PROXIES)
     private val removalTracker = IslandRemovalTracker()
     private val pendingIslands = ConcurrentHashMap<String, ScheduledFuture<*>>()
     /** Islands of jobs that can no longer follow their job, waiting for the end of their normal time. */
     private val retiringIslands = ConcurrentHashMap<String, ScheduledFuture<*>>()
+    // Owned exclusively by [islandExecutor]'s single thread via [persistentManager]:
+    private var registeredUnlockReceiver: BroadcastReceiver? = null
+    private var registeredUnlockCtx: Context? = null
+    @Volatile private var appContextRef: WeakReference<Context>? = null
+    @Volatile private var lastModuleRef: XposedModule? = null
+    @Volatile private var lastClassLoaderRef: WeakReference<ClassLoader>? = null
     private val islandExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "xHyperIsland-DelayedIsland").apply { isDaemon = true }
     }
+    private val persistentScheduler = object : PersistentIslandManager.Scheduler {
+        override fun enqueue(task: Runnable) {
+            islandExecutor.execute { safely(TAG) { task.run() } }
+        }
+
+        override fun schedule(
+            delay: Long,
+            unit: TimeUnit,
+            task: Runnable,
+        ): PersistentIslandManager.Cancellable {
+            val future = islandExecutor.schedule({ safely(TAG) { task.run() } }, delay, unit)
+            return object : PersistentIslandManager.Cancellable {
+                override fun cancel() {
+                    future.cancel(false)
+                }
+            }
+        }
+    }
+    private val persistentCallbacks = object : PersistentIslandManager.Callbacks<PersistentPayload> {
+        override fun isKindEnabled(kind: PersistentIslandManager.Kind): Boolean = when (kind) {
+            PersistentIslandManager.Kind.CALL ->
+                ConfigManager.getBoolean(CorePrefKeys.PREF_CALL_ISLAND, false)
+            PersistentIslandManager.Kind.KEEP_UNTIL_READ -> true
+        }
+
+        override fun isScreenInteractive(): Boolean {
+            val ctx = resolvePersistentContext() ?: return true
+            return isScreenInteractive(ctx)
+        }
+
+        override fun isKeyguardLocked(): Boolean {
+            val ctx = resolvePersistentContext() ?: return false
+            val module = lastModuleRef
+            return if (module != null) isKeyguardLocked(ctx, module) else runCatching {
+                ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: false
+            }.getOrDefault(false)
+        }
+
+        override fun registerUnlockReceiver(): Boolean {
+            if (registeredUnlockReceiver != null) return true
+            val ctx = resolvePersistentContext() ?: return false
+            val appCtx = runCatching { ctx.applicationContext }.getOrNull() ?: ctx
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) = safely(TAG) {
+                    val fromUserPresent = intent?.action == Intent.ACTION_USER_PRESENT
+                    persistentManager.onUnlockBroadcast(fromUserPresent)
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // System protected broadcasts require RECEIVER_EXPORTED on newer Android builds.
+                    appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    appCtx.registerReceiver(receiver, filter)
+                }
+                registeredUnlockReceiver = receiver
+                registeredUnlockCtx = appCtx
+                lastModuleRef?.let { m -> log(m) { "persistent unlock receiver registered" } }
+                true
+            }.getOrElse { e ->
+                lastModuleRef?.let { m -> logError(m, "persistent unlock receiver register failed: ${e.brief()}") }
+                false
+            }
+        }
+
+        override fun unregisterUnlockReceiver() {
+            val receiver = registeredUnlockReceiver ?: return
+            val ctx = registeredUnlockCtx
+            registeredUnlockReceiver = null
+            registeredUnlockCtx = null
+            if (ctx != null) {
+                runCatching { ctx.unregisterReceiver(receiver) }
+            }
+        }
+
+        override fun onRenew(
+            entry: PersistentIslandManager.ActiveEntry<PersistentPayload>,
+        ): PersistentIslandManager.RenewalOutcome<PersistentPayload> = when (entry.kind) {
+            PersistentIslandManager.Kind.CALL -> renewActiveCallOnThread(entry)
+            PersistentIslandManager.Kind.KEEP_UNTIL_READ -> renewKeepMessageOnThread(entry)
+        }
+
+        override fun onReevaluateBlocked(entry: PersistentIslandManager.PendingEntry<PersistentPayload>) {
+            reevaluateBlockedOnThread(entry)
+        }
+
+        override fun onDropIsland(key: String, kind: PersistentIslandManager.Kind, reason: String) {
+            val now = System.currentTimeMillis()
+            val mono = SystemClock.elapsedRealtime()
+            if (kind == PersistentIslandManager.Kind.CALL) {
+                CallDetector.clearProbe(key)
+                messageGate.onLiveEnded(key, now = now, mono = mono)
+            }
+            messageGate.onIslandDropped(key)
+            val ctx = resolvePersistentContext()
+            if (ctx != null) {
+                cancelIslandOf(key, ctx, lastModuleRef)
+            }
+        }
+
+        override fun onCancelVisibleOnly(key: String, kind: PersistentIslandManager.Kind) {
+            messageGate.onIslandDropped(key)
+            val ctx = resolvePersistentContext()
+            if (ctx != null) {
+                cancelIslandOf(key, ctx, lastModuleRef)
+            }
+        }
+    }
+    private val persistentManager: PersistentIslandManager<PersistentPayload> =
+        PersistentIslandManager<PersistentPayload>(
+            scheduler = persistentScheduler,
+            callbacks = persistentCallbacks,
+        )
     private val cachedMediaEnabled = ConcurrentHashMap<String, Boolean>()
     private val hookedMediaFilterClasses = Collections.synchronizedMap(
         WeakHashMap<Class<*>, Boolean>(),
@@ -298,6 +483,8 @@ object GenericProgressHook : BaseHook() {
 
     override fun onInit(module: XposedModule, param: PackageLoadedParam) {
         val classLoader = param.defaultClassLoader
+        lastModuleRef = module
+        lastClassLoaderRef = WeakReference(classLoader)
 
         // 连接/重连后从系统快照重建计数，避免 SystemUI 重启后遗漏旧通知。
         runCatching {
@@ -378,6 +565,15 @@ object GenericProgressHook : BaseHook() {
     internal fun rememberListener(listener: Any?) {
         if (listener is NotificationListenerService && listenerRef?.get() !== listener) {
             listenerRef = WeakReference(listener)
+            runCatching {
+                val active = listener.activeNotifications
+                nativeHotspotKeys.clear()
+                active?.forEach { sbn ->
+                    if (HotspotNativeDetector.isNativeHotspotIsland(sbn, HotspotIslandHook.NOTIF_ID)) {
+                        nativeHotspotKeys.add(sbn.key)
+                    }
+                }
+            }
         }
     }
 
@@ -394,9 +590,14 @@ object GenericProgressHook : BaseHook() {
     }
 
     /** The notification as it is now, or null when it is gone. */
-    internal fun activeNotification(key: String): StatusBarNotification? =
-        runCatching { listenerRef?.get()?.getActiveNotifications(arrayOf(key)) }.getOrNull()
+    internal fun activeNotification(key: String): StatusBarNotification? {
+        val listener = listenerRef?.get() ?: return null
+        val byKey = runCatching { listener.getActiveNotifications(arrayOf(key)) }.getOrNull()
             ?.firstOrNull { it.key == key }
+        if (byKey != null) return byKey
+        return runCatching { listener.activeNotifications }.getOrNull()
+            ?.firstOrNull { it.key == key }
+    }
 
     /** Asks the system, because an app can change its notification without anything new for the island. */
     internal fun currentReply(
@@ -492,6 +693,9 @@ object GenericProgressHook : BaseHook() {
     ) {
         if (sbn == null) return
         postLedger.posted(sbn.key, sbn.postTime)
+        val isNativeHotspot = HotspotNativeDetector.isNativeHotspotIsland(sbn, HotspotIslandHook.NOTIF_ID)
+        val nativeChanged = if (isNativeHotspot) nativeHotspotKeys.add(sbn.key) else nativeHotspotKeys.remove(sbn.key)
+        if (nativeChanged) HotspotIslandHook.onNativeHotspotChanged()
         if (rankingMap != null) RankingCache.put(sbn.key, rankingMap)
         val resolvedChannel = settingsChannel(sbn.packageName, sbn.notification?.channelId.orEmpty(), module)
         NotificationCountTracker.posted(sbn, loadChannelTemplate(sbn.packageName, resolvedChannel), resolvedChannel)
@@ -512,15 +716,38 @@ object GenericProgressHook : BaseHook() {
         sbn ?: return
         val isOwnIsland = sbn.packageName == SYSTEM_UI_PKG &&
             sbn.notification?.extras?.getString(EXTRA_OWNER) == OWNER_MARKER
+        val removedPostTime = maxOf(sbn.postTime, postLedger.latestPost(sbn.key) ?: Long.MIN_VALUE)
         val isLatestPost = postLedger.removed(sbn.key, sbn.postTime)
+        val context = HookUtils.getContext(classLoader)
+        if (context != null) {
+            appContextRef = WeakReference(context.applicationContext ?: context)
+        }
+        val isUserCancel = reason == NotificationListenerService.REASON_CANCEL ||
+            reason == NotificationListenerService.REASON_CANCEL_ALL
+        if (isOwnIsland && isUserCancel && sbn.id == HotspotIslandHook.NOTIF_ID) {
+            HotspotIslandHook.onUserDismissed()
+        }
+        if (isLatestPost && nativeHotspotKeys.remove(sbn.key)) {
+            HotspotIslandHook.onNativeHotspotChanged()
+        }
+        if (isOwnIsland && (persistentManager.hasCallState || persistentManager.hasKeepState)) {
+            val sourceKey = sbn.notification?.extras?.getString(IslandDispatchContract.EXTRA_SOURCE_KEY)
+            if (isUserCancel && sourceKey != null) {
+                val activeKind = persistentManager.activeKind(sourceKey)
+                if (activeKind != null) {
+                    persistentManager.markUserDismissed(sourceKey, activeKind, "", SystemClock.elapsedRealtime())
+                    proxyTracker.removeForSource(sourceKey)
+                }
+            }
+        }
         if (isLatestPost && !isOwnIsland) {
             removalTracker.onRemoved(sbn.key, reason, SystemClock.elapsedRealtime())?.let { gone ->
                 StatusLog.current.decision(gone.packageName, gone.kind, "GONE", gone.reason)
             }
         }
-        if (isLatestPost) forgetSource(sbn.key)
+        if (isLatestPost) forgetSource(sbn.key, removedPostTime, removalReason = reason)
         MarqueeHook.onNotificationRemoved(sbn)
-        val context = HookUtils.getContext(classLoader) ?: return
+        if (context == null) return
         log(module) { "count-trace removed key=${sbn.key}" }
         IslandOuterGlowHook.removeMediaGlowRequest(sbn.packageName, sbn.key)
         val removal = NotificationCountTracker.remove(sbn)
@@ -548,17 +775,416 @@ object GenericProgressHook : BaseHook() {
         }
     }
 
-    private fun forgetSource(key: String) {
+    private fun forgetSource(key: String, removedPostTime: Long = Long.MAX_VALUE, removalReason: Int = -1) {
         val now = System.currentTimeMillis()
         val mono = SystemClock.elapsedRealtime()
         messageGate.onRemoved(key, now = now, mono = mono)
         lastProgressCache.remove(key)
+        AINotificationIslandNotification.forgetSummary(key)
         downloadEtaTracker.remove(key)
         pendingIslands.remove(key)?.cancel(false)
         retiringIslands.remove(key)?.cancel(false)
+        if (persistentManager.hasCallState || persistentManager.hasKeepState) {
+            persistentManager.onSourceRemoved(key, postTime = removedPostTime)
+        }
+        if (persistentManager.hasCallState || ConfigManager.getBoolean(CorePrefKeys.PREF_CALL_ISLAND, false)) {
+            CallDetector.clearProbe(key)
+        }
         if (ConfigManager.getBoolean(CorePrefKeys.PREF_ISLAND_REPLY, false)) {
             ReplyAction.onSourceNotificationRemoved(key)
         }
+        val isAppCancel = removalReason == NotificationListenerService.REASON_APP_CANCEL ||
+            removalReason == NotificationListenerService.REASON_APP_CANCEL_ALL
+        if (isAppCancel) {
+            recentMessages.softRemove(key, nowMonoMs = mono)
+            islandExecutor.schedule(
+                { safely(TAG) { recentMessages.expireSoftRemoval(key, mono) } },
+                RecentMessageHistory.SOFT_DELETE_WINDOW_MS + 100L,
+                TimeUnit.MILLISECONDS,
+            )
+        } else {
+            recentMessages.remove(key)
+        }
+    }
+
+    internal fun clearRecentMessages(key: String) {
+        recentMessages.remove(key)
+    }
+
+    private fun resolvePersistentContext(): Context? =
+        appContextRef?.get() ?: lastClassLoaderRef?.get()?.let(HookUtils::getContext)
+
+    /** True when the ROM itself is currently showing a native Hotspot Super Island (O(1), zero Binder IPC). */
+    internal fun hasActiveNativeHotspotIsland(ownNotifId: Int): Boolean {
+        return nativeHotspotKeys.isNotEmpty()
+    }
+
+    private fun loadAppTimeoutSetting(pkg: String): String = loadChannelStringSetting(
+        "app_timeout:$pkg",
+        "pref_app_timeout_$pkg",
+        "default",
+    )
+
+    private fun hasExplicitFocusOn(pkg: String, channelId: String): Boolean {
+        val channelFocus = loadChannelStringSetting("focus:$pkg/$channelId", "pref_channel_focus_${pkg}_$channelId", "default")
+        if (channelFocus == "on" || channelFocus == "off") return channelFocus == "on"
+        return loadChannelStringSetting("app_focus:$pkg", "pref_app_focus_$pkg", "default") == "on"
+    }
+
+    private fun resolveFocusNotif(pkg: String, channelId: String): String {
+        val channelFocus = loadChannelStringSetting("focus:$pkg/$channelId", "pref_channel_focus_${pkg}_$channelId", "default")
+        if (channelFocus == "on" || channelFocus == "off") return channelFocus
+        val appFocus = loadChannelStringSetting("app_focus:$pkg", "pref_app_focus_$pkg", "default")
+        if (appFocus == "on" || appFocus == "off") return appFocus
+        val defaultFocusNotif = loadBooleanSetting("global:default_focus_notif", "pref_default_focus_notif", false)
+        return if (defaultFocusNotif) "on" else "off"
+    }
+
+    private fun resolveStayPreferenceFor(pkg: String, channelId: String): IslandTime.StayPreference {
+        val channelTimeout = loadChannelStringSetting(
+            "timeout:$pkg/$channelId",
+            "pref_channel_timeout_${pkg}_$channelId",
+            "default",
+        )
+        val channelKeep = loadChannelStringSetting(
+            "keep_until_read:$pkg/$channelId",
+            "pref_channel_keep_until_read_${pkg}_$channelId",
+            "default",
+        )
+        val appTimeout = loadAppTimeoutSetting(pkg)
+        val appKeep = loadChannelStringSetting(
+            "app_keep_until_read:$pkg",
+            "pref_app_keep_until_read_$pkg",
+            "default",
+        )
+        val defaultKeep = loadBooleanSetting(
+            "global:default_keep_until_read",
+            CorePrefKeys.PREF_DEFAULT_KEEP_UNTIL_READ,
+            false,
+        )
+        return IslandTime.resolveStayPreference(
+            channelTimeout = channelTimeout,
+            channelKeepUntilRead = channelKeep,
+            appTimeout = appTimeout,
+            appKeepUntilRead = appKeep,
+            defaultKeepUntilRead = defaultKeep,
+        )
+    }
+
+    /** Called by IslandSwipeActionHook when the user manually dismisses a keep-until-read island. */
+    internal fun onKeepUntilReadIslandDismissed(sourceKey: String, dismissedProxyId: Int? = null) {
+        if (sourceKey.isBlank()) return
+        val activeKind = persistentManager.activeKind(sourceKey)
+        if (activeKind == PersistentIslandManager.Kind.KEEP_UNTIL_READ) {
+            persistentManager.markUserDismissed(
+                key = sourceKey,
+                kind = PersistentIslandManager.Kind.KEEP_UNTIL_READ,
+                signature = "",
+                monoMs = SystemClock.elapsedRealtime(),
+            )
+            resolvePersistentContext()?.let { ctx ->
+                cancelIslandOf(sourceKey, ctx, lastModuleRef)
+            }
+            return
+        }
+        // After a process restart persistentManager is empty, yet an orphan keep-until-read proxy
+        // island may still sit on screen; cancel only that exact keep proxy without touching CALL
+        // or normal message islands.
+        if (activeKind == null && dismissedProxyId != null && dismissedProxyId == keepNotifId(sourceKey)) {
+            resolvePersistentContext()?.let { ctx ->
+                IslandDispatcher.cancel(ctx, dismissedProxyId)
+            }
+        }
+    }
+
+    private fun dropActiveCall(key: String, context: Context, module: XposedModule) {
+        persistentManager.onNonCallNotification(key, dropIsland = false)
+        CallDetector.clearProbe(key)
+        messageGate.onLiveEnded(key, now = System.currentTimeMillis(), mono = SystemClock.elapsedRealtime())
+        messageGate.onIslandDropped(key)
+        cancelIslandOf(key, context, module)
+    }
+
+    private fun reevaluateBlockedOnThread(entry: PersistentIslandManager.PendingEntry<PersistentPayload>) {
+        val ctx = resolvePersistentContext() ?: return
+        val module = lastModuleRef ?: return
+        val classLoader = lastClassLoaderRef?.get() ?: return
+        if (postLedger.isGone(entry.key, entry.postTime)) {
+            persistentManager.onSourceRemoved(entry.key, postTime = entry.postTime, dropIsland = true)
+            return
+        }
+        val fallbackSbn = when (val p = entry.payload) {
+            is PersistentPayload.Call -> p.sbn
+            is PersistentPayload.KeepMessage -> p.sbn
+        }
+        val liveSbn = if (listenerRef?.get() != null) {
+            activeNotification(entry.key)
+        } else {
+            fallbackSbn
+        }
+        if (liveSbn == null) {
+            persistentManager.onSourceRemoved(entry.key, postTime = entry.postTime, dropIsland = true)
+            return
+        }
+        val existingProxy = proxyTracker.proxyIdOf(entry.key)
+        log(module) { "persistent unlock reeval kind=${entry.kind} existingProxy=$existingProxy" }
+        if (existingProxy == null) {
+            handleSbn(liveSbn, module, classLoader)
+        }
+    }
+
+    private fun renewActiveCallOnThread(
+        entry: PersistentIslandManager.ActiveEntry<PersistentPayload>,
+    ): PersistentIslandManager.RenewalOutcome<PersistentPayload> {
+        val payload = entry.payload as? PersistentPayload.Call
+            ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        val ctx = resolvePersistentContext() ?: return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        val module = lastModuleRef ?: return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        if (!ConfigManager.getBoolean(CorePrefKeys.PREF_CALL_ISLAND, false)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        if (postLedger.isGone(entry.key, entry.postTime)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val activeSbn = if (listenerRef?.get() != null) {
+            activeNotification(entry.key) ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        } else {
+            payload.sbn
+        }
+        val pkg = activeSbn.packageName ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        if (pkg !in loadWhitelist(module)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val locked = isKeyguardLocked(ctx, module)
+        if (locked || !isScreenInteractive(ctx)) {
+            return PersistentIslandManager.RenewalOutcome.DeferUntilUnlock(dropVisibleIsland = locked)
+        }
+        val islandAvailable = OwnIslandGateHook.canShowIsland(ctx)
+        if (!islandAvailable) {
+            return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        }
+
+        val now = System.currentTimeMillis()
+        val mono = SystemClock.elapsedRealtime()
+        val freshVerdict = CallDetector.inspect(
+            context = ctx,
+            sbn = activeSbn,
+            nowWallClock = now,
+            fallbackOngoingStatus = { callOngoingStatus(ctx) },
+        ) as? CallDetector.CallVerdict.Ongoing
+            ?: return PersistentIslandManager.RenewalOutcome.Dropped
+
+        val rawShowChrono = activeSbn.notification?.extras
+            ?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true
+        val rawWhen = activeSbn.notification?.`when` ?: 0L
+        val (adjustedWhen, updatedAnchor) = CallChronometerAnchor.resolve(
+            previousAnchor = entry.callAnchor,
+            showChronometer = rawShowChrono,
+            rawWhen = rawWhen,
+            plausibleWhen = freshVerdict.timerWhen,
+            nowWallClock = now,
+            monoMs = mono,
+        )
+        val refreshedVerdict = freshVerdict.copy(
+            timerWhen = adjustedWhen,
+            timerSystemCurrent = if (adjustedWhen != null) now else null,
+        )
+        val bodyText = refreshedVerdict.statusText.ifEmpty { callOngoingStatus(ctx) }
+        if (KeywordFilter.shouldBlock(pkg, payload.sourceChannelId, refreshedVerdict.caller, bodyText)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val freshScene = SceneBehavior.resolve(
+            context = ctx,
+            surface = SceneBehavior.Surface.GENERIC_NOTIFICATION,
+            sourcePackage = payload.sourcePkg,
+            channelId = payload.sourceChannelId,
+        )
+        if (freshScene.shouldSuppress) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val freshAvatar = CallDetector.extractCallPersonIcon(activeSbn.notification)
+            ?: NotificationReader.read(ctx, activeSbn).avatar
+            ?: payload.avatar
+        val callContent = MessageContent(
+            title = refreshedVerdict.caller,
+            body = bodyText,
+            time = 0L,
+            isChat = false,
+            isGroup = false,
+            sender = "",
+            fromSelf = false,
+        )
+        val posted = dispatchToTemplate(
+            sbn = activeSbn,
+            module = module,
+            context = ctx,
+            extras = Bundle(),
+            sourcePkg = payload.sourcePkg,
+            sourceChannelId = payload.sourceChannelId,
+            content = callContent,
+            avatar = freshAvatar,
+            kind = MessageGate.Kind.LIVE,
+            progressPercent = -1,
+            liveFinished = false,
+            template = NotificationIslandNotification.TEMPLATE_ID,
+            focusNotif = "off",
+            sceneDecision = freshScene,
+            now = now,
+            mono = mono,
+            isFallback = true,
+            islandAvailable = islandAvailable,
+            isRunningJob = true,
+            ongoingCall = refreshedVerdict,
+            renewal = true,
+        )
+        if (!posted) {
+            return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        }
+        if (dropIfGone(activeSbn, ctx, module)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        return PersistentIslandManager.RenewalOutcome.Renewed(
+            payload = payload.copy(sbn = activeSbn, avatar = freshAvatar),
+            postTime = activeSbn.postTime,
+            signature = buildCallSignature(refreshedVerdict),
+            callAnchor = updatedAnchor,
+        )
+    }
+
+    private fun renewKeepMessageOnThread(
+        entry: PersistentIslandManager.ActiveEntry<PersistentPayload>,
+    ): PersistentIslandManager.RenewalOutcome<PersistentPayload> {
+        val payload = entry.payload as? PersistentPayload.KeepMessage
+            ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        val ctx = resolvePersistentContext() ?: return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        val module = lastModuleRef ?: return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        if (payload.focusNotif != "off") {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        if (resolveFocusNotif(payload.sourcePkg, payload.sourceChannelId) != "off") {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        if (postLedger.isGone(entry.key, entry.postTime)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val activeSbn = if (listenerRef?.get() != null) {
+            activeNotification(entry.key) ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        } else {
+            payload.sbn
+        }
+        val activeNotif = activeSbn.notification ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        val activeExtras = activeNotif.extras
+        val activeOngoing = (activeNotif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val activeProgressMax = if (activeExtras != null) readProgressMax(activeExtras) else 0
+        if (activeOngoing || activeProgressMax > 0) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val pkg = activeSbn.packageName ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        val allowedChannels = loadWhitelist(module)[pkg] ?: return PersistentIslandManager.RenewalOutcome.Dropped
+        val ch = payload.sourceChannelId
+        if (allowedChannels.isNotEmpty() && ch !in allowedChannels) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        if (!resolveStayPreferenceFor(pkg, ch).keepUntilRead) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val locked = payload.restoreLockscreen == "on" && isKeyguardLocked(ctx, module)
+        if (locked || !isScreenInteractive(ctx)) {
+            return PersistentIslandManager.RenewalOutcome.DeferUntilUnlock(dropVisibleIsland = locked)
+        }
+        if (ReplyAction.isReplyOpenFor(entry.key) || OpenCardHook.isHeld(keepNotifId(entry.key))) {
+            return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        }
+        val islandAvailable = OwnIslandGateHook.canShowIsland(ctx)
+        if (!islandAvailable) {
+            return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        }
+        val freshScene = SceneBehavior.resolve(
+            context = ctx,
+            surface = SceneBehavior.Surface.GENERIC_NOTIFICATION,
+            sourcePackage = payload.sourcePkg,
+            channelId = ch,
+        )
+        if (freshScene.shouldSuppress) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val read = NotificationReader.read(ctx, activeSbn)
+        val freshContent = MessageText.resolve(read.text) { kind -> mediaLabel(ctx, kind) }
+            ?: payload.content
+        if (ConfigManager.getBoolean(CorePrefKeys.PREF_COPY_CODE, false) &&
+            CodeFinder.find(freshContent.title, freshContent.body) != null
+        ) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        if (KeywordFilter.shouldBlock(pkg, ch, freshContent.title, freshContent.body)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        val now = System.currentTimeMillis()
+        val mono = SystemClock.elapsedRealtime()
+        val freshAvatar = read.avatar ?: payload.avatar
+        val renewalRecentLines = if (ConfigManager.getBoolean(CorePrefKeys.PREF_RECENT_MESSAGES, false)) {
+            val activeTemplate = activeExtras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+            val renewalHasMessaging = freshContent.isChat ||
+                activeTemplate.contains("MessagingStyle", ignoreCase = true)
+            val renewalIsChat = freshContent.isChat ||
+                ReplySelector.isChatNotification(pkg, activeNotif.category, renewalHasMessaging)
+            val renewalIdentity = ChatIdentity(activeNotif.shortcutId, MessageText.chatName(read.text, freshContent))
+            recentMessages.record(
+                key = activeSbn.key,
+                packageName = pkg,
+                identity = renewalIdentity,
+                input = read.text,
+                content = freshContent,
+                mediaLabel = { mediaKind -> mediaLabel(ctx, mediaKind) },
+                isChat = renewalIsChat,
+                postTime = activeSbn.postTime,
+                gateRepeated = true,
+                nowMonoMs = mono,
+            ).cardLines
+        } else {
+            emptyList()
+        }
+        val posted = dispatchToTemplate(
+            sbn = activeSbn,
+            module = module,
+            context = ctx,
+            extras = Bundle(),
+            sourcePkg = payload.sourcePkg,
+            sourceChannelId = ch,
+            content = freshContent,
+            avatar = freshAvatar,
+            kind = MessageGate.Kind.MESSAGE,
+            progressPercent = -1,
+            liveFinished = false,
+            template = payload.template,
+            focusNotif = "off",
+            sceneDecision = freshScene,
+            now = now,
+            mono = mono,
+            isFallback = true,
+            islandAvailable = islandAvailable,
+            replyChat = payload.replyChat,
+            readText = read.text,
+            restoreLockscreen = payload.restoreLockscreen,
+            renewal = true,
+            recentCardLines = renewalRecentLines,
+        )
+        if (!posted) {
+            return PersistentIslandManager.RenewalOutcome.RetryTemporary
+        }
+        if (dropIfGone(activeSbn, ctx, module)) {
+            return PersistentIslandManager.RenewalOutcome.Dropped
+        }
+        return PersistentIslandManager.RenewalOutcome.Renewed(
+            payload = payload.copy(
+                sbn = activeSbn,
+                content = freshContent,
+                avatar = freshAvatar,
+                readText = read.text,
+            ),
+            postTime = activeSbn.postTime,
+            signature = MessageText.signature(freshContent),
+        )
     }
 
     /**
@@ -601,13 +1227,13 @@ object GenericProgressHook : BaseHook() {
     private fun normalIslandSecs(): Int = ConfigManager.getInt("pref_default_timeout", 5).coerceAtLeast(1)
 
     /** Removes the island that shows this source, unless another source has taken the island over. */
-    private fun cancelIslandOf(key: String, context: Context, module: XposedModule) {
+    private fun cancelIslandOf(key: String, context: Context, module: XposedModule? = null) {
         val trackedProxyId = proxyTracker.proxyIdOf(key) ?: return
         val cancelledProxyId = proxyTracker.removeForSource(key)
         if (cancelledProxyId != null) {
             IslandDispatcher.cancel(context, cancelledProxyId)
         } else {
-            log(module) { "count-trace proxy removal skipped key=$key proxyId=$trackedProxyId (superseded)" }
+            module?.let { log(it) { "count-trace proxy removal skipped key=$key proxyId=$trackedProxyId (superseded)" } }
         }
     }
 
@@ -617,7 +1243,7 @@ object GenericProgressHook : BaseHook() {
      */
     private fun dropIfGone(sbn: StatusBarNotification, context: Context, module: XposedModule): Boolean {
         if (!postLedger.isGone(sbn.key, sbn.postTime)) return false
-        forgetSource(sbn.key)
+        forgetSource(sbn.key, sbn.postTime)
         cancelIslandOf(sbn.key, context, module)
         return true
     }
@@ -678,6 +1304,7 @@ object GenericProgressHook : BaseHook() {
 
     private fun isMessageIslandId(id: Int): Boolean =
         id == IslandDispatchContract.NOTIF_ID ||
+            (id and NOTIF_ID_RANGE_MASK) == KEEP_NOTIF_ID_BASE ||
             (id and NOTIF_ID_RANGE_MASK) == LIVE_NOTIF_ID_BASE ||
             (id and NOTIF_ID_RANGE_MASK) == NotificationCountTracker.NOTIF_ID_BASE
 
@@ -686,19 +1313,6 @@ object GenericProgressHook : BaseHook() {
             val pkg = sbn.packageName ?: return
             val notif = sbn.notification ?: return
             val extras = notif.extras ?: return
-
-            // Dismiss an open reply box immediately on any incoming call, alarm, or full-screen alert.
-            if (ReplyAction.hasActiveBox()) {
-                val urgentCategory = notif.category?.lowercase().orEmpty()
-                val urgentTemplate = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
-                val isUrgent = notif.fullScreenIntent != null ||
-                    urgentCategory == Notification.CATEGORY_CALL ||
-                    urgentCategory == Notification.CATEGORY_ALARM ||
-                    urgentTemplate.contains("CallStyle", ignoreCase = true)
-                if (isUrgent) {
-                    ReplyAction.dismissActiveBox()
-                }
-            }
             val rawChannelId = notif.channelId ?: ""
             val isDispatcherChannel =
                 rawChannelId == IslandDispatcher.CHANNEL_ID ||
@@ -716,7 +1330,43 @@ object GenericProgressHook : BaseHook() {
                 isDispatcherChannel &&
                 !isHyperIslandProxy) return
 
-            val context = HookUtils.getContext(classLoader) ?: return
+            val context = HookUtils.getContext(classLoader)
+            if (context != null) {
+                appContextRef = WeakReference(context.applicationContext ?: context)
+            }
+            lastModuleRef = module
+            lastClassLoaderRef = WeakReference(classLoader)
+            val isMedia = isMediaNotification(notif, extras)
+            val callIslandEnabled = !isHyperIslandProxy &&
+                loadBooleanSetting("global:call_island", CorePrefKeys.PREF_CALL_ISLAND, false)
+            val callVerdict = if (callIslandEnabled && !isMedia && context != null && pkg in loadWhitelist(module)) {
+                CallDetector.inspect(
+                    context = context,
+                    sbn = sbn,
+                    nowWallClock = System.currentTimeMillis(),
+                    fallbackOngoingStatus = { callOngoingStatus(context) },
+                )
+            } else {
+                CallDetector.CallVerdict.NotCall
+            }
+            val ongoingCall = callVerdict as? CallDetector.CallVerdict.Ongoing
+
+            // Dismiss an open reply box immediately on any incoming call, alarm, or full-screen alert.
+            // Verified ongoing call updates (when call island is enabled) must not dismiss an open reply box.
+            if (ReplyAction.hasActiveBox() && ongoingCall == null) {
+                val urgentCategory = notif.category?.lowercase().orEmpty()
+                val urgentTemplate = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+                val isUrgent = callVerdict is CallDetector.CallVerdict.IncomingOrInterruptive ||
+                    notif.fullScreenIntent != null ||
+                    urgentCategory == Notification.CATEGORY_CALL ||
+                    urgentCategory == Notification.CATEGORY_ALARM ||
+                    urgentTemplate.contains("CallStyle", ignoreCase = true)
+                if (isUrgent) {
+                    ReplyAction.dismissActiveBox()
+                }
+            }
+
+            if (context == null) return
             val islandAvailable = OwnIslandGateHook.canShowIsland(context)
             val channelId = if (isHyperIslandProxy) rawChannelId else settingsChannel(pkg, rawChannelId, module)
 
@@ -730,7 +1380,31 @@ object GenericProgressHook : BaseHook() {
                 return
             }
 
-            if (isMediaNotification(notif, extras)) {
+            // If this key previously showed, deferred, or dismissed an ongoing call and is now non-ongoing,
+            // clear ONLY its call state so a future call on the same key opens without touching KEEP_UNTIL_READ.
+            if (ongoingCall == null &&
+                (persistentManager.activeKind(sbn.key) == PersistentIslandManager.Kind.CALL ||
+                    persistentManager.isCallDismissed(sbn.key) ||
+                    persistentManager.isCallPending(sbn.key))
+            ) {
+                val hadActiveCall = persistentManager.activeKind(sbn.key) == PersistentIslandManager.Kind.CALL
+                persistentManager.onNonCallNotification(sbn.key, dropIsland = hadActiveCall)
+            }
+            if (ongoingCall != null && persistentManager.isCallDismissed(sbn.key)) {
+                return
+            }
+
+            if (callVerdict is CallDetector.CallVerdict.UnverifiedTelegram) {
+                StatusLog.current.decision(sourcePkg, "CALL", "LEAVE", "call_unverified")
+                log(module) { "call unverified pkg=$pkg id=${sbn.id}" }
+                return
+            }
+            if (callVerdict is CallDetector.CallVerdict.TelegramPlaceholder) {
+                StatusLog.current.decision(sourcePkg, "CALL", "LEAVE", "call_placeholder")
+                return
+            }
+
+            if (isMedia) {
                 if (!islandAvailable) return
                 handleMediaNotification(pkg, channelId, sbn.id, sbn.key, notif, extras, context, module)
                 return
@@ -742,12 +1416,12 @@ object GenericProgressHook : BaseHook() {
                 val allowedChannels = loadWhitelist(module)[pkg] ?: return
                 if (isGroupSummary) noteSummary(sbn) else messageGate.noteChild(sbn.key, sbn.groupKey)
                 if (dropIfGone(sbn, context, module)) return
-                if (allowedChannels.isNotEmpty() && channelId !in allowedChannels) {
+                if (ongoingCall == null && allowedChannels.isNotEmpty() && channelId !in allowedChannels) {
                     noteStatus(sourcePkg, "channel_not_chosen")
                     noteUnshown(sbn, isGroupSummary)
                     return
                 }
-                channelChosen = allowedChannels.isNotEmpty() && channelId in allowedChannels
+                channelChosen = ongoingCall != null || (allowedChannels.isNotEmpty() && channelId in allowedChannels)
             }
 
             val sceneDecision = SceneBehavior.resolve(
@@ -761,7 +1435,8 @@ object GenericProgressHook : BaseHook() {
                 if (!isHyperIslandProxy) {
                     noteUnshown(sbn, isGroupSummary)
                     // An island that is already out would stay at its last state.
-                    retireIsland(sbn.key, 0, context, module)
+                    if (ongoingCall != null) dropActiveCall(sbn.key, context, module)
+                    else retireIsland(sbn.key, 0, context, module)
                 }
                 return
             }
@@ -775,23 +1450,46 @@ object GenericProgressHook : BaseHook() {
             }
 
             val read = NotificationReader.read(context, sbn)
-            val content = MessageText.resolve(read.text) { kind -> mediaLabel(context, kind) }
+            val content = if (ongoingCall != null) {
+                MessageContent(
+                    title = ongoingCall.caller,
+                    body = ongoingCall.statusText.ifEmpty { callOngoingStatus(context) },
+                    time = 0L,
+                    isChat = false,
+                    isGroup = false,
+                    sender = "",
+                    fromSelf = false,
+                )
+            } else {
+                MessageText.resolve(read.text) { kind -> mediaLabel(context, kind) }
+            }
+            val resolvedAvatar = if (ongoingCall != null) {
+                CallDetector.extractCallPersonIcon(notif) ?: read.avatar
+            } else {
+                read.avatar
+            }
 
-            val template = loadChannelTemplate(pkg, channelId)
-            val defaultFocusNotif = loadBooleanSetting("global:default_focus_notif", "pref_default_focus_notif", false)
-            val channelFocus = loadChannelStringSetting("focus:$pkg/$channelId", "pref_channel_focus_${pkg}_$channelId", "default")
-            val focusNotif = resolveTriOpt(channelFocus, defaultFocusNotif)
+            val template = if (ongoingCall != null) {
+                NotificationIslandNotification.TEMPLATE_ID
+            } else {
+                loadChannelTemplate(pkg, channelId)
+            }
+            val focusNotif = if (ongoingCall != null) "off" else resolveFocusNotif(pkg, channelId)
             val defaultRestoreLockscreen = loadBooleanSetting("global:default_restore_lockscreen", "pref_default_restore_lockscreen", true)
             val restoreLockscreenRaw = loadChannelStringSetting("restore_lockscreen:$pkg/$channelId", "pref_channel_restore_lockscreen_${pkg}_$channelId", "default")
-            val restoreLockscreen = resolveTriOpt(restoreLockscreenRaw, defaultRestoreLockscreen)
+            val restoreLockscreen = if (ongoingCall != null) "on" else resolveTriOpt(restoreLockscreenRaw, defaultRestoreLockscreen)
 
             // With the screen off an island is only useful for the text on the always-on display.
             val interactive = isScreenInteractive(context)
-            val aodWanted = resolveTriOpt(
-                loadChannelStringSetting("aod_text:$pkg/$channelId", "pref_channel_aod_text_${pkg}_$channelId", "default"),
-                loadBooleanSetting("global:default_aod_text", "pref_default_aod_text", false),
-            ) == "on"
-            val islandOff = focusNotif == "off" && (interactive || !aodWanted) &&
+            val aodWanted = if (ongoingCall != null) {
+                false
+            } else {
+                resolveTriOpt(
+                    loadChannelStringSetting("aod_text:$pkg/$channelId", "pref_channel_aod_text_${pkg}_$channelId", "default"),
+                    loadBooleanSetting("global:default_aod_text", "pref_default_aod_text", false),
+                ) == "on"
+            }
+            val islandOff = ongoingCall == null && focusNotif == "off" && (interactive || !aodWanted) &&
                 loadChannelStringSetting(
                     "island_enabled:$pkg/$channelId",
                     "pref_channel_island_enabled_${pkg}_$channelId",
@@ -803,6 +1501,7 @@ object GenericProgressHook : BaseHook() {
                 noteStatus(sourcePkg, if (content == null) "no_text" else if (islandOff) "island_off" else "filtered")
                 // Decided before the gate, so that neither this message nor its group summary is held for nothing.
                 noteUnshown(sbn, isGroupSummary)
+                if (ongoingCall != null) dropActiveCall(sbn.key, context, module)
                 if (lastProgressCache.remove(sbn.key) != null) cancelIslandOf(sbn.key, context, module)
                 downloadEtaTracker.remove(sbn.key)
                 return
@@ -829,8 +1528,9 @@ object GenericProgressHook : BaseHook() {
 
             // A summary never becomes a focus card or a counter; it is only held next to its own messages.
             val isCountTemplate = template == NotificationCountIslandNotification.TEMPLATE_ID
-            val isJob = hasValidProgressBar || isOngoing || isForegroundService || hasActiveLive
+            val isJob = ongoingCall != null || hasValidProgressBar || isOngoing || isForegroundService || hasActiveLive
             val kind = when {
+                ongoingCall != null -> MessageGate.Kind.LIVE
                 (focusNotif == "on" || isCountTemplate) && !isGroupSummary -> MessageGate.Kind.RESTYLE
                 isJob -> MessageGate.Kind.LIVE
                 else -> MessageGate.Kind.MESSAGE
@@ -838,17 +1538,22 @@ object GenericProgressHook : BaseHook() {
             // The card of a job belongs together with its island; that of a message goes on without it.
             val isMessageCard = kind == MessageGate.Kind.RESTYLE && !isJob && !isCountTemplate
             // Asking for a card or a hidden notification on the page of a quiet channel is a choice of that channel, too.
-            val cardChosen = isMessageCard && (channelFocus == "on" || showNotification(pkg, channelId) == "off")
+            val cardChosen = isMessageCard && (hasExplicitFocusOn(pkg, channelId) || showNotification(pkg, channelId) == "off")
 
             val category = notif.category?.lowercase().orEmpty()
             // "Installing..." after "99 %": the bar only runs back and forth now, but it is still the same job.
-            val liveAllowed = hasValidProgressBar || liveFinished || category in LIVE_CATEGORIES ||
+            val liveAllowed = ongoingCall != null || hasValidProgressBar || liveFinished || category in LIVE_CATEGORIES ||
                 (hasActiveLive && indeterminate) || isRunningDownload(pkg, notif)
             val notifTemplate = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
-            val interruptive = notif.fullScreenIntent != null ||
-                category == Notification.CATEGORY_CALL ||
-                category == Notification.CATEGORY_ALARM ||
-                notifTemplate.contains("CallStyle", ignoreCase = true)
+            val interruptive = if (ongoingCall != null) {
+                false
+            } else {
+                callVerdict is CallDetector.CallVerdict.IncomingOrInterruptive ||
+                    notif.fullScreenIntent != null ||
+                    category == Notification.CATEGORY_CALL ||
+                    category == Notification.CATEGORY_ALARM ||
+                    notifTemplate.contains("CallStyle", ignoreCase = true)
+            }
             val promoted = (notif.flags and Notification.FLAG_PROMOTED_ONGOING) != 0
             val flaggedSilent = isFlaggedSilent(notif)
             val remoteInputRebuilt = isSystemUiRemoteInputRebuild(extras)
@@ -856,29 +1561,12 @@ object GenericProgressHook : BaseHook() {
             val replyEnabled = islandAvailable &&
                 !isHyperIslandProxy &&
                 ConfigManager.getBoolean(CorePrefKeys.PREF_ISLAND_REPLY, false)
+            val recentEnabled = islandAvailable &&
+                !isHyperIslandProxy &&
+                ConfigManager.getBoolean(CorePrefKeys.PREF_RECENT_MESSAGES, false)
             val isLiveNotif = kind == MessageGate.Kind.LIVE ||
                 hasValidProgressBar || isOngoing || isForegroundService || hadProgress
-            val replyChat = if (replyEnabled && !isGroupSummary && !isLiveNotif) {
-                val extractedReply = ReplyExtractor.extract(notif)
-                ReplyAction.onSourceNotificationUpdated(
-                    key = sbn.key,
-                    packageName = pkg,
-                    chatTitle = content.title,
-                    sender = content.sender,
-                    lastMessage = content.body,
-                    isGroup = content.isGroup,
-                    reply = extractedReply,
-                    contentIntent = notif.contentIntent,
-                    avatar = read.avatar ?: extractLargeIcon(extras),
-                    fromSelf = content.fromSelf,
-                    remoteInputRebuilt = remoteInputRebuilt,
-                    user = sbn.user,
-                    identity = ChatIdentity(notif.shortcutId, MessageText.chatName(read.text, content)),
-                    postTime = sbn.postTime,
-                )
-            } else {
-                0L
-            }
+            val chatIdentity = ChatIdentity(notif.shortcutId, MessageText.chatName(read.text, content))
 
             val lockedForGate = restoreLockscreen == "on" && isKeyguardLocked(context, module)
             val screenOn = interactive || aodWanted
@@ -891,26 +1579,89 @@ object GenericProgressHook : BaseHook() {
                 .trim()
                 .lowercase()
                 .let { it.isNotEmpty() && it != SceneBehavior.ACTION_DEFAULT }
-            val canHold = islandAvailable && ProxySourceHeadsUpSuppressHook.canSuppress()
+            val canHold = ongoingCall == null && islandAvailable && ProxySourceHeadsUpSuppressHook.canSuppress()
             // A running job may wait for the status bar to come back, a message may not.
             val islandHidden = islandAvailable && kind != MessageGate.Kind.LIVE &&
                 !(firstFloat(pkg, channelId, sceneDecision) == "on" && enableFloat(pkg, channelId, sceneDecision) == "on") &&
                 SceneBehavior.isIslandHidden(context)
             val now = System.currentTimeMillis()
             val mono = SystemClock.elapsedRealtime()
-            val baseSignature = MessageText.signature(content)
-            val gateSignature = if (kind == MessageGate.Kind.LIVE) {
-                "$baseSignature\u0000p=$progressPercent\u0000f=$liveFinished"
+            val (effectiveOngoingCall, callAnchor) = if (ongoingCall != null) {
+                val rawShowChrono = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
+                val (resolvedWhen, nextAnchor) = CallChronometerAnchor.resolve(
+                    previousAnchor = persistentManager.callChronometerAnchor(sbn.key),
+                    showChronometer = rawShowChrono,
+                    rawWhen = notif.`when`,
+                    plausibleWhen = ongoingCall.timerWhen,
+                    nowWallClock = now,
+                    monoMs = mono,
+                )
+                ongoingCall.copy(
+                    timerWhen = resolvedWhen,
+                    timerSystemCurrent = if (resolvedWhen != null) now else null,
+                ) to nextAnchor
             } else {
-                baseSignature
+                null to null
             }
-
             val hasMessagingStyle = content.isChat ||
                 notifTemplate.contains("MessagingStyle", ignoreCase = true)
             val isChatNotif = content.isChat ||
                 ReplySelector.isChatNotification(pkg, notif.category, hasMessagingStyle)
+            val baseSignature = MessageText.signature(content)
+            if (effectiveOngoingCall == null && persistentManager.hasKeepState) {
+                persistentManager.onNewMessageSignature(sbn.key, baseSignature)
+                if (resolveStayPreferenceFor(pkg, channelId).keepUntilRead &&
+                    persistentManager.isKeepDismissed(sbn.key, baseSignature)
+                ) {
+                    val dismissedRecent = if (recentEnabled && !isGroupSummary && !isLiveNotif) {
+                        recentMessages.record(
+                            key = sbn.key,
+                            packageName = pkg,
+                            identity = chatIdentity,
+                            input = read.text,
+                            content = content,
+                            mediaLabel = { mediaKind -> mediaLabel(context, mediaKind) },
+                            isChat = isChatNotif,
+                            postTime = sbn.postTime,
+                            gateRepeated = true,
+                            nowMonoMs = mono,
+                        )
+                    } else {
+                        null
+                    }
+                    if (replyEnabled && !isGroupSummary && !isLiveNotif) {
+                        val extractedReply = ReplyExtractor.extract(notif)
+                        ReplyAction.onSourceNotificationUpdated(
+                            key = sbn.key,
+                            packageName = pkg,
+                            chatTitle = content.title,
+                            sender = content.sender,
+                            lastMessage = content.body,
+                            isGroup = content.isGroup,
+                            reply = extractedReply,
+                            contentIntent = notif.contentIntent,
+                            avatar = read.avatar ?: extractLargeIcon(extras),
+                            fromSelf = content.fromSelf,
+                            remoteInputRebuilt = remoteInputRebuilt,
+                            user = sbn.user,
+                            identity = chatIdentity,
+                            postTime = sbn.postTime,
+                            recentLines = dismissedRecent?.boxLines.orEmpty(),
+                        )
+                    }
+                    return
+                }
+            }
+            val gateSignature = when {
+                effectiveOngoingCall != null -> buildCallSignature(effectiveOngoingCall)
+                kind == MessageGate.Kind.LIVE -> "$baseSignature\u0000p=$progressPercent\u0000f=$liveFinished"
+                else -> baseSignature
+            }
             val hasRemoteInput = hasAnyRemoteInput(notif)
-            val isJobResultNotif = MessageGate.isJobResult(
+            val hasCopyableCode = effectiveOngoingCall == null &&
+                ConfigManager.getBoolean(CorePrefKeys.PREF_COPY_CODE, false) &&
+                CodeFinder.find(content.title, content.body) != null
+            val isJobResultNotif = effectiveOngoingCall == null && !hasCopyableCode && MessageGate.isJobResult(
                 isChat = isChatNotif,
                 isGroupSummary = isGroupSummary,
                 kind = if (isMessageCard) MessageGate.Kind.MESSAGE else kind,
@@ -959,11 +1710,58 @@ object GenericProgressHook : BaseHook() {
                 ),
             )
             if (!isHyperIslandProxy) {
-                val status = if (isGroupSummary) "SUMMARY" else kind.name
+                val status = when {
+                    ongoingCall != null -> "CALL"
+                    isGroupSummary -> "SUMMARY"
+                    else -> kind.name
+                }
                 StatusLog.current.decision(sourcePkg, status, decision.action.name, decision.reason)
             }
             log(module) { "gate pkg=$pkg ch=$channelId kind=$kind action=${decision.action} reason=${decision.reason}" }
             if (decision.retryAfterMs > 0L) retryLater(sbn, decision.retryAfterMs, module, classLoader)
+
+            val recentGateRepeated = decision.repeated ||
+                remoteInputRebuilt ||
+                decision.reason == "silent" ||
+                decision.reason == "remote_input_rebuilt"
+            val recentSnapshot = if (recentEnabled && !isGroupSummary && !isLiveNotif && ongoingCall == null) {
+                recentMessages.record(
+                    key = sbn.key,
+                    packageName = pkg,
+                    identity = chatIdentity,
+                    input = read.text,
+                    content = content,
+                    mediaLabel = { mediaKind -> mediaLabel(context, mediaKind) },
+                    isChat = isChatNotif,
+                    postTime = sbn.postTime,
+                    gateRepeated = recentGateRepeated,
+                    nowMonoMs = mono,
+                )
+            } else {
+                null
+            }
+            val replyChat = if (replyEnabled && !isGroupSummary && !isLiveNotif) {
+                val extractedReply = ReplyExtractor.extract(notif)
+                ReplyAction.onSourceNotificationUpdated(
+                    key = sbn.key,
+                    packageName = pkg,
+                    chatTitle = content.title,
+                    sender = content.sender,
+                    lastMessage = content.body,
+                    isGroup = content.isGroup,
+                    reply = extractedReply,
+                    contentIntent = notif.contentIntent,
+                    avatar = read.avatar ?: extractLargeIcon(extras),
+                    fromSelf = content.fromSelf,
+                    remoteInputRebuilt = remoteInputRebuilt,
+                    user = sbn.user,
+                    identity = chatIdentity,
+                    postTime = sbn.postTime,
+                    recentLines = recentSnapshot?.boxLines.orEmpty(),
+                )
+            } else {
+                0L
+            }
 
             // While our reply box is open for this chat, live-update the box and suppress both island and heads-up.
             val replyOpen = replyEnabled && !isGroupSummary && ReplyAction.isReplyOpenFor(sbn.key)
@@ -991,6 +1789,7 @@ object GenericProgressHook : BaseHook() {
                 sceneDecision = sceneDecision,
                 showWithScreenOff = aodWanted,
                 replyChat = replyChat,
+                recentCardLines = recentSnapshot?.cardLines.orEmpty(),
                 delayMs = delayMs,
                 stillWanted = stillWanted,
             )
@@ -1000,7 +1799,22 @@ object GenericProgressHook : BaseHook() {
                     if (decision.awaitSummary) {
                         showLater(SUMMARY_WAIT_MS) { messageGate.isAnnounced(sbn.key, sbn.groupKey, mono) }
                     }
-                    if (liveFinished || promoted) {
+                    if (effectiveOngoingCall != null && (decision.reason == "locked" || decision.reason == "screen_off")) {
+                        persistentManager.deferUntilUnlock(
+                            key = sbn.key,
+                            kind = PersistentIslandManager.Kind.CALL,
+                            postTime = sbn.postTime,
+                            signature = gateSignature,
+                            payload = PersistentPayload.Call(
+                                sbn = sbn,
+                                sourcePkg = sourcePkg,
+                                sourceChannelId = sourceChannelId,
+                                avatar = resolvedAvatar,
+                            ),
+                        )
+                    } else if (effectiveOngoingCall != null && (decision.reason == "promoted" || decision.reason == "island_unavailable")) {
+                        dropActiveCall(sbn.key, context, module)
+                    } else if (liveFinished || promoted) {
                         // Finished while locked, or HyperOS took it over: our island must not stay at its last state.
                         messageGate.onLiveEnded(sbn.key, now = now, mono = mono)
                         lastProgressCache.remove(sbn.key)
@@ -1036,7 +1850,7 @@ object GenericProgressHook : BaseHook() {
                 lastProgressCache[sbn.key] = progressPercent
             }
 
-            dispatchToTemplate(
+            val dispatched = dispatchToTemplate(
                 sbn = sbn,
                 module = module,
                 context = context,
@@ -1044,7 +1858,7 @@ object GenericProgressHook : BaseHook() {
                 sourcePkg = sourcePkg,
                 sourceChannelId = sourceChannelId,
                 content = content,
-                avatar = read.avatar,
+                avatar = resolvedAvatar,
                 kind = kind,
                 progressPercent = progressPercent,
                 liveFinished = liveFinished,
@@ -1068,6 +1882,10 @@ object GenericProgressHook : BaseHook() {
                 progressRaw = progressRaw,
                 progressMax = progressMax,
                 progressIndeterminate = indeterminate,
+                ongoingCall = effectiveOngoingCall,
+                callAnchor = callAnchor,
+                restoreLockscreen = restoreLockscreen,
+                recentCardLines = recentSnapshot?.cardLines.orEmpty(),
             )
             // The card is there already; its island follows if the group summary makes a sound for this message.
             if (decision.awaitSummary && !replyOpen) {
@@ -1091,6 +1909,7 @@ object GenericProgressHook : BaseHook() {
         sceneDecision: SceneBehavior.Decision,
         showWithScreenOff: Boolean,
         replyChat: Long,
+        recentCardLines: List<String> = emptyList(),
         delayMs: Long,
         stillWanted: () -> Boolean,
     ) {
@@ -1130,6 +1949,7 @@ object GenericProgressHook : BaseHook() {
                     isFallback = true,
                     islandAvailable = islandAvailable,
                     replyChat = replyChat,
+                    recentCardLines = recentCardLines,
                 )
                 dropIfGone(sbn, ctx, module)
             } catch (e: Throwable) {
@@ -1166,20 +1986,23 @@ object GenericProgressHook : BaseHook() {
         progressRaw: Int = -1,
         progressMax: Int = 0,
         progressIndeterminate: Boolean = false,
-    ) {
-        val pkg = sbn.packageName ?: return
-        val notif = sbn.notification ?: return
-        if (!islandAvailable) return
+        ongoingCall: CallDetector.CallVerdict.Ongoing? = null,
+        callAnchor: CallChronometerAnchor? = null,
+        restoreLockscreen: String = "on",
+        renewal: Boolean = false,
+        recentCardLines: List<String> = emptyList(),
+    ): Boolean {
+        val pkg = sbn.packageName ?: return false
+        val notif = sbn.notification ?: return false
+        if (!islandAvailable) return false
+        val isCall = ongoingCall != null
         val channelId = settingsChannel(pkg, notif.channelId ?: "", module)
         val isIslandOnly = focusNotif == "off"
         val isLive = kind == MessageGate.Kind.LIVE
-        val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isOngoing = isCall || (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
 
         val title = content.title
         val subtitle = content.body
-        val proxyNotifId = if (isLive) liveNotifId(sbn.key) else IslandDispatchContract.NOTIF_ID
-        val buttonIsland = ButtonIsland(sbn.key, proxyNotifId, restyled = !isIslandOnly, chat = replyChat)
-
         val replyEnabled = ConfigManager.getBoolean(CorePrefKeys.PREF_ISLAND_REPLY, false)
         val isGroupSummary = (notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val isLiveNotif = isLive || isOngoing ||
@@ -1199,6 +2022,33 @@ object GenericProgressHook : BaseHook() {
         } else {
             null
         }
+        val stayPref = resolveStayPreferenceFor(pkg, channelId)
+        val job = when {
+            isCall -> IslandTime.Job.ACTIVITY
+            liveFinished || isCountTemplate -> IslandTime.Job.NONE
+            isLiveNotif && notif.category?.lowercase().orEmpty() in LIVE_CATEGORIES -> IslandTime.Job.ACTIVITY
+            progressPercent in 0 until 100 || isRunningDownload(pkg, notif) -> IslandTime.Job.PROGRESS
+            else -> IslandTime.Job.NONE
+        }
+        val keepUntilReadEligible = isIslandOnly &&
+            !isCall &&
+            !isOngoing &&
+            job == IslandTime.Job.NONE &&
+            detectedCode == null &&
+            !isTerminalResult &&
+            !liveFinished &&
+            !isCountTemplate &&
+            !isGroupSummary &&
+            !cardOnly &&
+            (template == NotificationIslandNotification.TEMPLATE_ID ||
+                template == AINotificationIslandNotification.TEMPLATE_ID)
+        val keepUntilReadRequested = keepUntilReadEligible && stayPref.keepUntilRead
+        val proxyNotifId = when {
+            isLive -> liveNotifId(sbn.key)
+            keepUntilReadRequested -> keepNotifId(sbn.key)
+            else -> IslandDispatchContract.NOTIF_ID
+        }
+        val buttonIsland = ButtonIsland(sbn.key, proxyNotifId, restyled = !isIslandOnly, chat = replyChat)
         // A restyled notification has only its card to show the message in the panel, so that keeps the whole text.
         val displaySubtitle = if (isIslandOnly) detectedCode ?: subtitle else subtitle
         val extractedReply = if (replyEnabled && detectedCode == null && !isLiveNotif && !isTerminalResult && !isGroupSummary && !isCountTemplate) {
@@ -1229,6 +2079,12 @@ object GenericProgressHook : BaseHook() {
         )
 
         val actions: List<Notification.Action> = when {
+            ongoingCall != null -> CallDetector.buildActions(
+                notif = notif,
+                verdict = ongoingCall,
+                hangUpFallbackLabel = callHangUpLabel(context),
+                muteFallbackLabel = callMuteLabel(context),
+            )
             isTerminalResult -> emptyList()
             detectedCode != null -> resolveCodeIslandActions(context, module, notif, detectedCode, buttonIsland)
             actionMode == IslandActionMode.REPLY -> listOfNotNull(
@@ -1292,11 +2148,16 @@ object GenericProgressHook : BaseHook() {
             defaultShowIslandIcon,
         )
         // An island that is still on screen for an older message must not open for what is no news.
-        val effectiveFirstFloat = if (cardOnly) "off" else firstFloat(pkg, channelId, sceneDecision)
-        val effectiveEnableFloat = if (cardOnly) "off" else enableFloat(pkg, channelId, sceneDecision)
-        val islandTimeoutStr = loadChannelStringSetting(
-            "timeout:$pkg/$channelId", "pref_channel_timeout_${pkg}_$channelId", "default",
-        )
+        // A completed result of a job whose island was already shown stays in the small island
+        // instead of auto-expanding the card a second time; failed results and explicit ACTION_EXPAND
+        // rules keep their auto-expand behavior.
+        val isFailedResult = ProgressWords.detect(title) == ProgressState.FAILED ||
+            ProgressWords.detect(subtitle) == ProgressState.FAILED
+        val suppressAutoExpand = cardOnly ||
+            renewal ||
+            ((isTerminalResult || liveFinished) && !isFailedResult && sceneDecision.action != SceneBehavior.ACTION_EXPAND)
+        val effectiveFirstFloat = if (suppressAutoExpand) "off" else firstFloat(pkg, channelId, sceneDecision)
+        val effectiveEnableFloat = if (suppressAutoExpand) "off" else enableFloat(pkg, channelId, sceneDecision)
         val marqueeEnabled = resolveTriOpt(
             loadChannelStringSetting(
                 "marquee:$pkg/$channelId",
@@ -1316,37 +2177,62 @@ object GenericProgressHook : BaseHook() {
                 value
             }
         }
-        val isCounter = template == NotificationCountIslandNotification.TEMPLATE_ID
-        val job = when {
-            liveFinished || isCounter -> IslandTime.Job.NONE
-            isLiveNotif && notif.category?.lowercase().orEmpty() in LIVE_CATEGORIES -> IslandTime.Job.ACTIVITY
-            progressPercent in 0 until 100 || isRunningDownload(pkg, notif) -> IslandTime.Job.PROGRESS
-            else -> IslandTime.Job.NONE
-        }
         val stay = IslandTime.stay(
-            channel = islandTimeoutStr,
+            channel = if (isCall) "default" else stayPref.effectiveTimeout,
+            appTimeout = "default",
             normal = normalIslandSecs(),
             job = job,
-            states = if (job == IslandTime.Job.NONE) {
+            states = if (job == IslandTime.Job.NONE || isCall) {
                 emptyList()
             } else {
                 listOfNotNull(ProgressWords.detect(title), ProgressWords.detect(subtitle))
             },
-            marqueeEnabled = marqueeEnabled,
+            marqueeEnabled = !isCall && marqueeEnabled,
             marqueeAutoHide = marqueeAutoHide,
             isOngoing = isOngoing,
-            isCounter = isCounter,
+            isCounter = isCountTemplate,
             hasText = title.isNotBlank() || subtitle.isNotBlank(),
             marqueeHookReady = MarqueeHook.isReady,
             marqueeText = IslandTime.widerText(title, detectedCode ?: subtitle),
             marqueeSpeedDpPerSec = currentMarqueeSpeedDpPerSec(context),
             marqueeFontScale = context.resources.configuration.fontScale,
+            keepUntilRead = keepUntilReadRequested,
+            autoExpand = effectiveFirstFloat == "on",
+            updateExpand = effectiveEnableFloat == "on",
         )
         val islandTimeout = stay.timeoutSecs
         val textStaySecs = stay.textStaySecs ?: 0
+        val keepUntilRead = stay.keepUntilRead
+        val effectiveProxyNotifId = if (isLive) proxyNotifId else if (keepUntilRead) keepNotifId(sbn.key) else IslandDispatchContract.NOTIF_ID
+        val expandedTimeSecs = stay.expandedTimeSecs
+        val autoExpandMarqueePass = stay.autoExpandMarqueePass
+        val autoExpandPlainMessage = effectiveFirstFloat == "on" &&
+            !keepUntilRead &&
+            job == IslandTime.Job.NONE &&
+            !isOngoing &&
+            !isCountTemplate
+        val autoExpandCardSecs = if (
+            !keepUntilRead &&
+            job == IslandTime.Job.NONE &&
+            !isOngoing &&
+            !isCountTemplate &&
+            (effectiveFirstFloat == "on" || effectiveEnableFloat == "on")
+        ) {
+            (expandedTimeSecs ?: 0).coerceAtLeast(0)
+        } else {
+            0
+        }
         if (!isIslandOnly) {
             if (textStaySecs > 0) extras.putInt(IslandTime.EXTRA_TEXT_STAY_SECS, textStaySecs)
             else extras.remove(IslandTime.EXTRA_TEXT_STAY_SECS)
+            if (keepUntilRead) extras.putBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, true)
+            else extras.remove(IslandTime.EXTRA_KEEP_UNTIL_READ)
+            if (autoExpandPlainMessage) extras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND, true)
+            else extras.remove(IslandTime.EXTRA_AUTO_EXPAND)
+            if (autoExpandMarqueePass) extras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE, true)
+            else extras.remove(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE)
+            if (autoExpandCardSecs > 0) extras.putInt(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS, autoExpandCardSecs)
+            else extras.remove(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS)
         }
         val renderer = loadChannelStringSetting(
             "renderer:$pkg/$channelId", "pref_channel_renderer_${pkg}_$channelId", "image_text_with_buttons_4",
@@ -1361,11 +2247,15 @@ object GenericProgressHook : BaseHook() {
             "pref_channel_island_custom_${pkg}_$channelId",
             "",
         ).takeIf { it.isNotBlank() }
-        val aodText = loadChannelStringSetting(
-            "aod_text:$pkg/$channelId",
-            "pref_channel_aod_text_${pkg}_$channelId",
-            "default",
-        ).let { resolveTriOpt(it, defaultAodText) }
+        val aodText = if (isCall) {
+            "off"
+        } else {
+            loadChannelStringSetting(
+                "aod_text:$pkg/$channelId",
+                "pref_channel_aod_text_${pkg}_$channelId",
+                "default",
+            ).let { resolveTriOpt(it, defaultAodText) }
+        }
         val aodCustomizationJson = loadChannelStringSetting(
             "aod_custom:$pkg/$channelId",
             "pref_channel_aod_custom_${pkg}_$channelId",
@@ -1374,11 +2264,15 @@ object GenericProgressHook : BaseHook() {
 
         // An island of this message that is still on screen may go on until its time is up.
         val dismissIsland = cardOnly && !ActiveIslandDismissHook.isShown(sbn.key)
-        val islandEnabled = !dismissIsland && loadChannelStringSetting(
-            "island_enabled:$pkg/$channelId",
-            "pref_channel_island_enabled_${pkg}_$channelId",
-            "true",
-        ) != "false"
+        val islandEnabled = if (isCall) {
+            true
+        } else {
+            !dismissIsland && loadChannelStringSetting(
+                "island_enabled:$pkg/$channelId",
+                "pref_channel_island_enabled_${pkg}_$channelId",
+                "true",
+            ) != "false"
+        }
         val highlightColor = loadChannelStringSetting(
             "highlight_color:$pkg/$channelId", "pref_channel_highlight_color_${pkg}_$channelId", "",
         ).takeIf { it.isNotBlank() }
@@ -1473,7 +2367,7 @@ object GenericProgressHook : BaseHook() {
                 extras.remove("miui.effect.src")
             }
             extras.remove("hyperisland_hide_status_bar_small_icon")
-        } else if (!isFallback) {
+        } else if (!isFallback && !isCall) {
             if (statusBarIconMode == "off" && showNotification != "off") {
                 extras.putBoolean("hyperisland_hide_status_bar_small_icon", true)
             } else if (extras.containsKey("hyperisland_hide_status_bar_small_icon")) {
@@ -1488,24 +2382,62 @@ object GenericProgressHook : BaseHook() {
 
         val dispatchTargetExtras = if (isIslandOnly) Bundle() else extras
 
-        val cardContent = resolveDownloadCardContent(
+        val cardContent = if (isCall) {
+            null
+        } else {
+            resolveDownloadCardContent(
+                context = context,
+                sbn = sbn,
+                notif = notif,
+                pkg = pkg,
+                title = title,
+                subtitle = displaySubtitle,
+                readText = readText,
+                progressPercent = progressPercent,
+                progressRaw = progressRaw,
+                progressMax = progressMax,
+                indeterminate = progressIndeterminate,
+                isCountTemplate = isCountTemplate,
+                isGroupSummary = isGroupSummary,
+                isTerminalResult = isTerminalResult,
+                liveFinished = liveFinished,
+                mono = mono,
+            )
+        }
+
+        val hasAnyOtpCode = detectedCode != null || CodeFinder.find(title, subtitle) != null
+        val hideMultiLineOnLockscreen = LockscreenPrivacyPolicy.shouldHideMultiLineContent(
             context = context,
-            sbn = sbn,
-            notif = notif,
-            pkg = pkg,
-            title = title,
-            subtitle = displaySubtitle,
-            readText = readText,
-            progressPercent = progressPercent,
-            progressRaw = progressRaw,
-            progressMax = progressMax,
-            indeterminate = progressIndeterminate,
-            isCountTemplate = isCountTemplate,
-            isGroupSummary = isGroupSummary,
-            isTerminalResult = isTerminalResult,
-            liveFinished = liveFinished,
-            mono = mono,
+            notificationVisibility = notif.visibility,
+            restoreLockscreenOn = restoreLockscreen == "on",
         )
+        val useMultiLineCard = !isCall &&
+            !hasAnyOtpCode &&
+            !isLiveNotif &&
+            !isTerminalResult &&
+            !isCountTemplate &&
+            !isGroupSummary &&
+            !hideMultiLineOnLockscreen &&
+            isMultiLineCardSupported(renderer, focusCustomizationJson) &&
+            recentCardLines.size >= 2
+        val effectiveCardContent = if (useMultiLineCard) {
+            RecentMessageHistory.formatCardHtml(recentCardLines)
+        } else {
+            cardContent
+        }
+
+        val (shownTitle, shownSubtitle) = if (
+            detectedCode == null && !isLiveNotif && !isTerminalResult && !isCountTemplate
+        ) {
+            TitleOnlyText.resolve(title, displaySubtitle) {
+                runCatching {
+                    val pm = context.packageManager
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                }.getOrNull()
+            }
+        } else {
+            title to displaySubtitle
+        }
 
         val result = TemplateRegistry.dispatch(
             templateId = template,
@@ -1515,8 +2447,8 @@ object GenericProgressHook : BaseHook() {
                 pkg = pkg,
                 channelId = channelId,
                 notifId = sbn.id,
-                title = title,
-                subtitle = displaySubtitle,
+                title = shownTitle,
+                subtitle = shownSubtitle,
                 progress = progressPercent,
                 actions = actions,
                 notifIcon = notif.smallIcon,
@@ -1531,6 +2463,12 @@ object GenericProgressHook : BaseHook() {
                 enableFloatMode = effectiveEnableFloat,
                 islandTimeout = islandTimeout,
                 textStaySecs = textStaySecs,
+                keepUntilRead = keepUntilRead,
+                isRenewal = renewal,
+                expandedTimeSecs = expandedTimeSecs,
+                autoExpand = autoExpandPlainMessage,
+                autoExpandMarqueePass = autoExpandMarqueePass,
+                autoExpandCardSecs = autoExpandCardSecs,
                 isOngoing = isOngoing,
                 contentIntent = notif.contentIntent,
                 renderer = renderer,
@@ -1554,13 +2492,18 @@ object GenericProgressHook : BaseHook() {
                 notificationKey = sbn.key,
                 isLive = isLive,
                 liveFinished = liveFinished,
-                proxyNotifId = proxyNotifId,
+                proxyNotifId = effectiveProxyNotifId,
                 code = detectedCode,
-                cardContent = cardContent,
+                cardContent = effectiveCardContent,
+                multiLineCard = useMultiLineCard,
+                isCall = isCall,
+                callTimerWhen = ongoingCall?.timerWhen,
+                callTimerSystemCurrent = ongoingCall?.timerSystemCurrent,
+                suppressSourceHeadsUp = !isCall,
             ),
         )
 
-        if (!isFallback && result.suppressHeadsUp && islandAvailable) {
+        if (!isFallback && !isCall && result.suppressHeadsUp && islandAvailable) {
             extras.putBoolean(IslandDispatchContract.EXTRA_SUPPRESS_SOURCE_HEADS_UP, true)
         }
 
@@ -1580,21 +2523,61 @@ object GenericProgressHook : BaseHook() {
             // The card brings its own island; a separate one of the same notification would be the second.
             if (!isIslandOnly) cancelIslandOf(sbn.key, context, module)
             val isLiveIsland = isLive || (!isIslandOnly && (progressPercent >= 0 || liveFinished || isRunningJob))
-            removalTracker.recordShown(
-                key = sbn.key,
-                packageName = sourcePkg,
-                kind = if (isLiveIsland) "LIVE" else "MESSAGE",
-                monoMs = mono,
-            )
-            messageGate.onShown(
-                key = sbn.key,
-                groupKey = sbn.groupKey,
-                now = now,
-                packageName = pkg,
-                isLive = isLiveIsland,
-                liveFinished = liveFinished,
-                mono = mono,
-            )
+            if (!renewal) {
+                removalTracker.recordShown(
+                    key = sbn.key,
+                    packageName = sourcePkg,
+                    kind = if (isCall) "CALL" else if (isLiveIsland) "LIVE" else "MESSAGE",
+                    monoMs = mono,
+                )
+                messageGate.onShown(
+                    key = sbn.key,
+                    groupKey = sbn.groupKey,
+                    now = now,
+                    packageName = pkg,
+                    isLive = isLiveIsland && !isCall,
+                    liveFinished = liveFinished,
+                    mono = mono,
+                )
+            }
+            if (!renewal) {
+                if (ongoingCall != null) {
+                    persistentManager.recordShown(
+                        key = sbn.key,
+                        kind = PersistentIslandManager.Kind.CALL,
+                        postTime = sbn.postTime,
+                        signature = buildCallSignature(ongoingCall),
+                        payload = PersistentPayload.Call(
+                            sbn = sbn,
+                            sourcePkg = sourcePkg,
+                            sourceChannelId = sourceChannelId,
+                            avatar = avatar,
+                        ),
+                        callAnchor = callAnchor,
+                    )
+                } else if (keepUntilRead) {
+                    persistentManager.recordShown(
+                        key = sbn.key,
+                        kind = PersistentIslandManager.Kind.KEEP_UNTIL_READ,
+                        postTime = sbn.postTime,
+                        signature = MessageText.signature(content),
+                        payload = PersistentPayload.KeepMessage(
+                            sbn = sbn,
+                            sourcePkg = sourcePkg,
+                            sourceChannelId = sourceChannelId,
+                            content = content,
+                            avatar = avatar,
+                            template = template,
+                            focusNotif = focusNotif,
+                            restoreLockscreen = restoreLockscreen,
+                            readText = readText,
+                            replyChat = replyChat,
+                        ),
+                    )
+                } else if (persistentManager.activeKind(sbn.key) == PersistentIslandManager.Kind.KEEP_UNTIL_READ) {
+                    persistentManager.clearActive(sbn.key, PersistentIslandManager.Kind.KEEP_UNTIL_READ)
+                }
+            }
             result.proxyId?.let { actualProxyId ->
                 val abandonedProxyId = proxyTracker.record(
                     sourceKey = sbn.key,
@@ -1605,11 +2588,23 @@ object GenericProgressHook : BaseHook() {
                     IslandDispatcher.cancel(context, abandonedProxyId)
                 }
             }
-        } else if (!result.shown) {
+        } else if (!result.shown && !renewal) {
             noteStatus(sourcePkg, "not_posted")
             if (!isFallback) noteUnshown(sbn, isGroupSummary = false)
         }
+        return result.shown
     }
+
+    internal fun isMultiLineCardSupported(
+        renderer: String,
+        focusCustomizationJson: String?,
+    ): Boolean = focusCustomizationJson.isNullOrBlank() && renderer in MULTI_LINE_SUPPORTED_RENDERERS
+
+    private val MULTI_LINE_SUPPORTED_RENDERERS = setOf(
+        ImageTextWithButtonsRenderer.RENDERER_ID,
+        ImageTextWithButtonsWrapRenderer.RENDERER_ID,
+        ImageTextWithRightTextButtonRenderer.RENDERER_ID,
+    )
 
     private fun hasAnyRemoteInput(notif: Notification): Boolean {
         if (notif.actions?.any { !it.remoteInputs.isNullOrEmpty() } == true) return true
@@ -1782,6 +2777,25 @@ object GenericProgressHook : BaseHook() {
 
     private fun liveNotifId(key: String): Int =
         LIVE_NOTIF_ID_BASE or (key.hashCode() and LIVE_NOTIF_ID_MASK)
+
+    private fun keepNotifId(key: String): Int =
+        KEEP_NOTIF_ID_BASE or (key.hashCode() and KEEP_NOTIF_ID_MASK)
+
+    private fun buildCallSignature(call: CallDetector.CallVerdict.Ongoing): String =
+        "call\u0000${call.caller}\u0000${call.statusText}\u0000t=${call.timerWhen}\u0000" +
+            "h=${call.hangUpFromExtra}:${call.hangUpActionIndex}\u0000m=${call.muteActionIndex}"
+
+    private fun callOngoingStatus(context: Context): String =
+        runCatching { context.moduleContext().getString(ModuleR.string.call_island_ongoing_status) }
+            .getOrNull()?.takeIf { it.isNotBlank() } ?: "On a call"
+
+    private fun callHangUpLabel(context: Context): String =
+        runCatching { context.moduleContext().getString(ModuleR.string.call_island_action_hang_up) }
+            .getOrNull()?.takeIf { it.isNotBlank() } ?: "End call"
+
+    private fun callMuteLabel(context: Context): String =
+        runCatching { context.moduleContext().getString(ModuleR.string.call_island_action_mute) }
+            .getOrNull()?.takeIf { it.isNotBlank() } ?: "Mute"
 
     private fun mediaLabel(context: Context, kind: MediaKind): String {
         val resId = when (kind) {

@@ -40,6 +40,7 @@ import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.extensions.UnlockAllF
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.lockscreen.LockscreenFaceUnlockUiHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.lockscreen.LockscreenNegativePageHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.lockscreen.LockscreenWidgetPageHook
+import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.CardButtonLayoutHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.GenericProgressHook
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.LabNotificationHooks
 import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.notification.OwnIslandGateHook
@@ -137,6 +138,7 @@ class HyperIslandModule : XposedModule() {
                 IslandContentGuardHook.init(this, param)
                 IslandRtlTextHook.init(this, param)
                 GenericProgressHook.init(this, param)
+                CardButtonLayoutHook.init(this, param)
                 ProxyNotificationActionHook.init(this, param)
                 ProxySourceHeadsUpSuppressHook.init(this, param)
                 if (BuildConfig.LAB) {
@@ -166,10 +168,12 @@ class HyperIslandModule : XposedModule() {
                     SettingsHomeEntryHook.init(this, param)
                 }
 
-            "com.miui.screenrecorder" ->
-                if (ConfigManager.getBoolean("pref_screen_recorder_island", false)) {
-                    ScreenRecorderHook.init(this, param)
-                }
+            "com.miui.screenrecorder" -> {
+                val enabled = ConfigManager.getBoolean("pref_screen_recorder_island", false)
+                // Always logged: tells a tester's log apart from "module not loaded here".
+                logWarn("HyperIsland", "screen recorder loaded, island enabled=$enabled")
+                if (enabled) ScreenRecorderHook.init(this, param)
+            }
 
             "com.miui.screenshot" ->
                 ScreenshotSignalHook.init(this, param)

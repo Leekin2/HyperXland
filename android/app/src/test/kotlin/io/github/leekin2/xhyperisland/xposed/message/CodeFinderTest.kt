@@ -1,6 +1,7 @@
 package io.github.leekin2.xhyperisland.xposed.message
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CodeFinderTest {
@@ -158,4 +159,22 @@ class CodeFinderTest {
         none("Kodunuz"),
         none("482"),
     )
+
+    @Test
+    fun orderConfirmationsAreNotCodes() {
+        listOf(
+            "Order confirmation: 592814 is being prepared.",
+            "Your booking confirmation 482913",
+            "Confirmation of your order 592814",
+            "Confirmation de commande 592814",
+            "Confirmación de tu pedido: 592814",
+            "Sipariş onayı 615293",
+        ).forEach { assertNull(it, CodeFinder.find("Amazon", it)) }
+        // The account itself is confirmed: still codes.
+        assertEquals("592814", CodeFinder.find("Amazon", "592814 is your Amazon OTP. Do not share it."))
+        assertEquals("592814", CodeFinder.find("Amazon", "Confirmation: 592814"))
+        assertEquals("592814", CodeFinder.find("Amazon", "Phone verification: 592814"))
+        assertEquals("592814", CodeFinder.find("Trendyol", "Sipariş onay kodunuz: 592814"))
+        assertEquals("592814", CodeFinder.find("Amazon", "Your order confirmation code is 592814"))
+    }
 }

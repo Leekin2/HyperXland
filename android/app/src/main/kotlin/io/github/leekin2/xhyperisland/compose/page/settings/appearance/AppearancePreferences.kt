@@ -22,11 +22,14 @@ import io.github.leekin2.xhyperisland.compose.service.TestNotificationService
 import io.github.leekin2.xhyperisland.utils.HyperOsVersionUtil
 import org.json.JSONObject
 
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+
 @Composable
 internal fun AppearanceDetailPage(
     title: String,
     onBack: () -> Unit,
     snackbarHost: @Composable () -> Unit = {},
+    topBarContent: @Composable (ScrollBehavior) -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     val context = LocalContext.current
@@ -37,6 +40,7 @@ internal fun AppearanceDetailPage(
         actionDescription = stringResource(R.string.send_test_notification),
         onAction = { TestNotificationService.sendDefault(context) },
         snackbarHost = snackbarHost,
+        topBarContent = topBarContent,
         content = content,
     )
 }

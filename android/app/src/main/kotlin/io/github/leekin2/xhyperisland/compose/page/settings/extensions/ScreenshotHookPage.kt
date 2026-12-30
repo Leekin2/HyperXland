@@ -36,6 +36,7 @@ internal fun ScreenshotHookPage(prefs: FlutterPrefsRepository, onBack: () -> Uni
     val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
 
     val tempHide = rememberBooleanPreference(prefs, KEY_SCREENSHOT_TEMP_HIDE, false)
     val scopeRequestPending = remember { mutableStateOf(false) }
@@ -45,6 +46,7 @@ internal fun ScreenshotHookPage(prefs: FlutterPrefsRepository, onBack: () -> Uni
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = RESTART_SCOPE_SCREENSHOT,
+        restartDialogState = actions.restartDialogVisible,
     ) {
         item {
             SectionTitle(stringResource(R.string.config))
@@ -59,7 +61,7 @@ internal fun ScreenshotHookPage(prefs: FlutterPrefsRepository, onBack: () -> Uni
                     if (!value) {
                         tempHide.value = false
                         prefs.putBoolean(KEY_SCREENSHOT_TEMP_HIDE, false)
-                        actions.show(restartRequired)
+                        actions.restartOrHint(PKG_SCREENSHOT, restartRequired, restartAction)
                     } else {
                         scopeRequestPending.value = true
                         XposedScopeService.requestScope(
@@ -71,7 +73,7 @@ internal fun ScreenshotHookPage(prefs: FlutterPrefsRepository, onBack: () -> Uni
                                 result.onSuccess {
                                     tempHide.value = true
                                     prefs.putBoolean(KEY_SCREENSHOT_TEMP_HIDE, true)
-                                    actions.show(restartRequired)
+                                    actions.restartOrHint(PKG_SCREENSHOT, restartRequired, restartAction)
                                 }.onFailure {
                                     actions.show(it.message ?: scopeFailed)
                                 }

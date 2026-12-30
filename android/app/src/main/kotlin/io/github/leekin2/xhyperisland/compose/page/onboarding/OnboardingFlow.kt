@@ -2,9 +2,15 @@ package io.github.leekin2.xhyperisland.compose.page.onboarding
 
 import io.github.leekin2.xhyperisland.compose.service.OnboardingStatus
 
+internal enum class OnboardingMode {
+    Recommended,
+    Manual,
+}
+
 internal enum class OnboardingStepKind {
     Welcome,
     Requirements,
+    Recommended,
     Apps,
     Ready,
 }
@@ -72,19 +78,26 @@ internal fun missingOnboardingRequirements(status: OnboardingStatus): List<Onboa
     }
 }
 
-internal fun onboardingSteps(status: OnboardingStatus?): List<OnboardingStepKind> {
+internal fun onboardingSteps(
+    status: OnboardingStatus?,
+    mode: OnboardingMode = OnboardingMode.Manual,
+): List<OnboardingStepKind> {
     val hasMissing = status != null && missingOnboardingRequirements(status).isNotEmpty()
+    val middleStep = when (mode) {
+        OnboardingMode.Recommended -> OnboardingStepKind.Recommended
+        OnboardingMode.Manual -> OnboardingStepKind.Apps
+    }
     return if (hasMissing) {
         listOf(
             OnboardingStepKind.Welcome,
             OnboardingStepKind.Requirements,
-            OnboardingStepKind.Apps,
+            middleStep,
             OnboardingStepKind.Ready,
         )
     } else {
         listOf(
             OnboardingStepKind.Welcome,
-            OnboardingStepKind.Apps,
+            middleStep,
             OnboardingStepKind.Ready,
         )
     }
@@ -93,12 +106,17 @@ internal fun onboardingSteps(status: OnboardingStatus?): List<OnboardingStepKind
 internal fun nextOnboardingStep(
     current: OnboardingStepKind,
     status: OnboardingStatus?,
+    mode: OnboardingMode = OnboardingMode.Manual,
 ): OnboardingStepKind? = when (current) {
     OnboardingStepKind.Welcome -> {
         val hasMissing = status != null && missingOnboardingRequirements(status).isNotEmpty()
-        if (hasMissing) OnboardingStepKind.Requirements else OnboardingStepKind.Apps
+        if (hasMissing) OnboardingStepKind.Requirements
+        else if (mode == OnboardingMode.Recommended) OnboardingStepKind.Recommended
+        else OnboardingStepKind.Apps
     }
-    OnboardingStepKind.Requirements -> OnboardingStepKind.Apps
+    OnboardingStepKind.Requirements ->
+        if (mode == OnboardingMode.Recommended) OnboardingStepKind.Recommended else OnboardingStepKind.Apps
+    OnboardingStepKind.Recommended -> OnboardingStepKind.Ready
     OnboardingStepKind.Apps -> OnboardingStepKind.Ready
     OnboardingStepKind.Ready -> null
 }
@@ -106,12 +124,14 @@ internal fun nextOnboardingStep(
 internal fun previousOnboardingStep(
     current: OnboardingStepKind,
     status: OnboardingStatus?,
+    mode: OnboardingMode = OnboardingMode.Manual,
 ): OnboardingStepKind? = when (current) {
     OnboardingStepKind.Welcome -> null
     OnboardingStepKind.Requirements -> OnboardingStepKind.Welcome
-    OnboardingStepKind.Apps -> {
+    OnboardingStepKind.Recommended, OnboardingStepKind.Apps -> {
         val hasMissing = status != null && missingOnboardingRequirements(status).isNotEmpty()
         if (hasMissing) OnboardingStepKind.Requirements else OnboardingStepKind.Welcome
     }
-    OnboardingStepKind.Ready -> OnboardingStepKind.Apps
+    OnboardingStepKind.Ready ->
+        if (mode == OnboardingMode.Recommended) OnboardingStepKind.Recommended else OnboardingStepKind.Apps
 }

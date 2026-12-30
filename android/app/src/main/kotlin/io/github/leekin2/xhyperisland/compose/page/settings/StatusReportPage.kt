@@ -192,6 +192,12 @@ private fun FindingRow(finding: Finding, report: StatusReport) {
             stringResource(R.string.status_system_ui_old) to stringResource(R.string.status_system_ui_old_summary)
         Finding.ISLAND_UNSUPPORTED ->
             stringResource(R.string.system_not_supported) to stringResource(R.string.system_not_supported_summary)
+        Finding.ISLAND_SWITCHED_OFF ->
+            stringResource(R.string.status_island_switched_off) to
+                stringResource(R.string.status_island_switched_off_summary)
+        Finding.ISLAND_PLUGIN_OFF ->
+            stringResource(R.string.status_island_plugin_off) to
+                stringResource(R.string.status_island_plugin_off_summary)
         Finding.ISLAND_CLOSED ->
             stringResource(R.string.status_island_closed) to stringResource(R.string.status_island_closed_summary)
         Finding.NO_APPS -> stringResource(R.string.status_no_apps) to stringResource(R.string.home_choose_apps)

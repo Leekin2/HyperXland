@@ -1,0 +1,23 @@
+{
+  "appearance_background": {
+    "pref_island_glass_hdr_highlight": true,
+    "pref_island_material_big_config": "{\"type\":\"soft_glass\",\"blur\":35,\"softSchema\":3,\"softLight\":0,\"saturation\":0,\"brightness\":0,\"softDarker\":0,\"transparency\":-0.57,\"burn\":0,\"softRefraction\":0,\"softEdgeThickness\":0.8,\"softShapeEdgeWidth\":0,\"softShapeEdgePower\":0,\"softReflectionLighten\":0,\"softReflection\":0,\"directionalLightIntensity\":1,\"backgroundSaturation\":0,\"backgroundBrightness\":0.04,\"refraction\":16,\"depthEffect\":100,\"edgeThickness\":16,\"reflectionStrength\":42,\"darker\":14,\"lightDirection\":243,\"dispersion\":18,\"blendColor\":\"#FFFFFF\",\"blendOpacity\":0,\"highlight\":true,\"syncHyperLight\":true}"
+  },
+  "appearance_text": {
+    "pref_focus_notification_text_color_mode": "follow_status_bar",
+    "pref_island_text_color_mode": "follow_status_bar"
+  },
+  "appearance_icon": {
+    "pref_island_icon_color_mode": "follow_status_bar"
+  },
+  "appearance_animation": {
+    "pref_expand_animation_parabolic": true,
+    "pref_expand_animation_throw_strength": "maximum",
+    "pref_expand_animation_overshoot_damping": 120,
+    "pref_expand_animation_type": "lively",
+    "pref_expand_animation_gesture_follow": true,
+    "pref_expand_animation_curve": "snappy",
+    "pref_expand_animation_press_tilt": true,
+    "pref_expand_collapse_animation_enabled": true
+  }
+}

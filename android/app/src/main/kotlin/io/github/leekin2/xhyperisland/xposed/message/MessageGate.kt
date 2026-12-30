@@ -331,9 +331,9 @@ class MessageGate {
         // 7. Deduplication against previously recorded message state.
         if (prev != null && prev.hasRecord && isNotNew(prev, post)) {
             val decision = if (shownRecently(prev, post.effectiveMono) && post.canHold) {
-                Decision(Action.HOLD, "not_new_recent_island")
+                Decision(Action.HOLD, "not_new_recent_island", repeated = true)
             } else {
-                Decision(Action.LEAVE, "not_new")
+                Decision(Action.LEAVE, "not_new", repeated = true)
             }
             return recordAndReturn(post, decision)
         }
@@ -497,7 +497,7 @@ class MessageGate {
         return when {
             noNews != null -> Decision(Action.SHOW, "card_only_$noNews", cardOnly = true, repeated = repeated)
             announced == null -> Decision(Action.SHOW, "card_waits_for_summary", cardOnly = true, awaitSummary = true)
-            else -> Decision(Action.SHOW, "restyle")
+            else -> Decision(Action.SHOW, "restyle", liveResult = isResult)
         }
     }
 

@@ -3,6 +3,7 @@ package io.github.leekin2.xhyperisland.compose.page.settings.extensions
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,15 +23,55 @@ import io.github.leekin2.xhyperisland.compose.data.rememberStringPreference
 import io.github.leekin2.xhyperisland.compose.service.XposedScopeService
 import kotlinx.coroutines.launch
 
+/** Asks LSPosed for the recorder before switching on, then restarts it so the switch works at once. */
+internal class ScreenRecorderSwitch(
+    val enabled: State<Boolean>,
+    val pending: State<Boolean>,
+    private val change: (Boolean) -> Unit,
+) {
+    fun set(value: Boolean) = change(value)
+}
+
 @Composable
-internal fun ScreenRecorderHookPage(prefs: FlutterPrefsRepository, onBack: () -> Unit) {
+internal fun rememberScreenRecorderSwitch(prefs: FlutterPrefsRepository, actions: HookScopeActions): ScreenRecorderSwitch {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
+    val enabled = rememberBooleanPreference(prefs, KEY_SCREEN_RECORDER_ISLAND, false)
+    val pending = remember { mutableStateOf(false) }
 
-    val screenRecorderIsland = rememberBooleanPreference(prefs, KEY_SCREEN_RECORDER_ISLAND, false)
+    fun save(value: Boolean) {
+        enabled.value = value
+        prefs.putBoolean(KEY_SCREEN_RECORDER_ISLAND, value)
+        actions.restartOrHint(PKG_SCREEN_RECORDER, restartRequired, restartAction)
+    }
+
+    return ScreenRecorderSwitch(enabled, pending) { value ->
+        when {
+            pending.value -> Unit
+            !value -> save(false)
+            else -> {
+                pending.value = true
+                XposedScopeService.requestScope(context = context, packages = listOf(PKG_SCREEN_RECORDER)) { result ->
+                    scope.launch {
+                        pending.value = false
+                        result.onSuccess { save(true) }
+                            .onFailure { actions.show(it.message ?: scopeFailed) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ScreenRecorderHookPage(prefs: FlutterPrefsRepository, onBack: () -> Unit) {
+    val actions = rememberHookScopeActions()
+
+    val recorderSwitch = rememberScreenRecorderSwitch(prefs, actions)
+    val screenRecorderIsland = recorderSwitch.enabled
     val screenRecorderImmediateStart = rememberBooleanPreference(
         prefs,
         KEY_SCREEN_RECORDER_IMMEDIATE_START,
@@ -39,15 +80,15 @@ internal fun ScreenRecorderHookPage(prefs: FlutterPrefsRepository, onBack: () ->
     val screenRecorderIconStyle = rememberStringPreference(
         prefs,
         KEY_SCREEN_RECORDER_ICON_STYLE,
-        SCREEN_RECORDER_ICON_VOICE_RECORDER,
+        SCREEN_RECORDER_ICON_SCREEN_RECORDER,
     )
-    val scopeRequestPending = remember { mutableStateOf(false) }
 
     HookExtensionScaffold(
         title = stringResource(R.string.screen_recording),
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = RESTART_SCOPE_SCREEN_RECORDER,
+        restartDialogState = actions.restartDialogVisible,
     ) {
         xAppsConflictNoteItem()
         item {
@@ -58,31 +99,9 @@ internal fun ScreenRecorderHookPage(prefs: FlutterPrefsRepository, onBack: () ->
                     summary = stringResource(R.string.ext_screen_recorder_island_summary),
                     icon = null,
                     checked = screenRecorderIsland.value,
-                    enabled = !scopeRequestPending.value,
-                ) { value ->
-                    if (!value) {
-                        screenRecorderIsland.value = false
-                        prefs.putBoolean(KEY_SCREEN_RECORDER_ISLAND, false)
-                        actions.show(restartRequired)
-                    } else {
-                        scopeRequestPending.value = true
-                        XposedScopeService.requestScope(
-                            context = context,
-                            packages = listOf(PKG_SCREEN_RECORDER),
-                        ) { result ->
-                            scope.launch {
-                                scopeRequestPending.value = false
-                                result.onSuccess {
-                                    screenRecorderIsland.value = true
-                                    prefs.putBoolean(KEY_SCREEN_RECORDER_ISLAND, true)
-                                    actions.show(restartRequired)
-                                }.onFailure {
-                                    actions.show(it.message ?: scopeFailed)
-                                }
-                            }
-                        }
-                    }
-                }
+                    enabled = !recorderSwitch.pending.value,
+                    onCheckedChange = recorderSwitch::set,
+                )
                 AnimatedVisibility(screenRecorderIsland.value) {
                     val values = listOf(
                         SCREEN_RECORDER_ICON_VOICE_RECORDER,

@@ -2,6 +2,8 @@ package io.github.leekin2.xhyperisland.compose.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.leekin2.xhyperisland.compose.service.ConfigBackupService
+import io.github.leekin2.xhyperisland.compose.service.InvalidConfigException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -148,12 +150,12 @@ internal object PresetStore {
             }
 
             val section = findConfigSection(id) ?: return@forEach
+            val validated = validateSectionValues(section, values)
             (section.allExactKeys + logicalEntries(prefs).keys.filter(section::matches)).distinct()
+                .filterNot { it in validated.invalidKeys }
                 .forEach { key -> editor.remove(storageKey(key)) }
-            values.keys().forEach { key ->
-                // A copied preset may come from somebody else: it only sets what its section covers.
-                if (!section.matches(key)) return@forEach
-                when (val value = values.opt(key)) {
+            validated.values.forEach { (key, value) ->
+                when (value) {
                     is Boolean -> editor.putBoolean(storageKey(key), value)
                     is Int, is Long -> editor.putLong(storageKey(key), (value as Number).toLong())
                     is Double, is Float -> editor.putString(storageKey(key), DOUBLE_PREFIX + (value as Number).toDouble())
@@ -162,6 +164,31 @@ internal object PresetStore {
             }
         }
         editor.apply()
+    }
+
+    internal data class ValidatedSectionValues(
+        val values: Map<String, Any>,
+        val invalidKeys: Set<String>,
+    )
+
+    internal fun validateSectionValues(section: ConfigSection, values: JSONObject): ValidatedSectionValues {
+        val checked = LinkedHashMap<String, Any>()
+        val invalid = LinkedHashSet<String>()
+        values.keys().forEach { key ->
+            // A copied preset may come from somebody else: it only sets what its section covers.
+            if (!section.matches(key)) return@forEach
+            val raw = values.opt(key)?.takeIf { it !== JSONObject.NULL }
+            if (raw == null) {
+                invalid += key
+                return@forEach
+            }
+            try {
+                checked[key] = ConfigBackupService.checkedValue(key, raw)
+            } catch (_: InvalidConfigException) {
+                invalid += key
+            }
+        }
+        return ValidatedSectionValues(checked, invalid)
     }
 
     fun reset(context: Context, selectedSectionIds: Set<String>) {

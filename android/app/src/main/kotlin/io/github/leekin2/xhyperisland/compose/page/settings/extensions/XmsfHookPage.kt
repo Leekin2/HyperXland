@@ -17,6 +17,7 @@ internal fun XmsfHookPage(prefs: FlutterPrefsRepository, onBack: () -> Unit) {
     val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
     val unlockAuth = rememberBooleanPreference(prefs, KEY_UNLOCK_FOCUS_AUTH, false)
 
     HookExtensionScaffold(
@@ -24,6 +25,7 @@ internal fun XmsfHookPage(prefs: FlutterPrefsRepository, onBack: () -> Unit) {
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = RESTART_SCOPE_XMSF,
+        restartDialogState = actions.restartDialogVisible,
     ) {
         item {
             SectionTitle(stringResource(R.string.config))
@@ -37,7 +39,7 @@ internal fun XmsfHookPage(prefs: FlutterPrefsRepository, onBack: () -> Unit) {
                     if (actions.request(value, listOf(PKG_XMSF), scopeFailed)) {
                         unlockAuth.value = value
                         prefs.putBoolean(KEY_UNLOCK_FOCUS_AUTH, value)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
             }

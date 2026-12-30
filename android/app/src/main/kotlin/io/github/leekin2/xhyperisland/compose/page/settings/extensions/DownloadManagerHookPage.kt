@@ -18,6 +18,7 @@ internal fun DownloadManagerHookPage(prefs: FlutterPrefsRepository, onBack: () -
     val actions = rememberHookScopeActions()
     val scopeFailed = stringResource(R.string.ext_scope_failed)
     val restartRequired = stringResource(R.string.restart_scope_app)
+    val restartAction = stringResource(R.string.home_restart_action)
     val resumeNotification = rememberBooleanPreference(prefs, KEY_RESUME_NOTIFICATION, FeatureDefaults.DOWNLOAD_RESUME_NOTIFICATION)
     val downloadShowTaskIcon = rememberBooleanPreference(prefs, KEY_DOWNLOAD_SHOW_TASK_ICON, FeatureDefaults.DOWNLOAD_SHOW_TASK_ICON)
 
@@ -26,6 +27,7 @@ internal fun DownloadManagerHookPage(prefs: FlutterPrefsRepository, onBack: () -
         onBack = onBack,
         snackbarHost = { AppSnackbarHost(actions.snackbar) },
         restartPackages = RESTART_SCOPE_DOWNLOAD_MANAGER,
+        restartDialogState = actions.restartDialogVisible,
     ) {
         item {
             SectionTitle(stringResource(R.string.config))
@@ -39,7 +41,7 @@ internal fun DownloadManagerHookPage(prefs: FlutterPrefsRepository, onBack: () -
                     if (actions.request(value, listOf(PKG_DOWNLOAD_MANAGER), scopeFailed)) {
                         resumeNotification.value = value
                         prefs.putBoolean(KEY_RESUME_NOTIFICATION, value)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
                 PreferenceSwitch(
@@ -51,7 +53,7 @@ internal fun DownloadManagerHookPage(prefs: FlutterPrefsRepository, onBack: () -
                     if (actions.request(value, listOf(PKG_DOWNLOAD_MANAGER), scopeFailed)) {
                         downloadShowTaskIcon.value = value
                         prefs.putBoolean(KEY_DOWNLOAD_SHOW_TASK_ICON, value)
-                        actions.show(restartRequired)
+                        actions.showRestart(restartRequired, restartAction)
                     }
                 }
             }

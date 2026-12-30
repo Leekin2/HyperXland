@@ -11,6 +11,7 @@ import io.github.leekin2.xhyperisland.xposed.hook.SystemUI.corner.IslandCornerHo
 import io.github.leekin2.xhyperisland.xposed.utils.HookUtils
 import io.github.leekin2.xhyperisland.xposed.utils.WeakMemberCache
 import io.github.leekin2.xhyperisland.xposed.utils.brief
+import io.github.leekin2.xhyperisland.xposed.utils.safely
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import java.lang.reflect.Method
@@ -396,10 +397,19 @@ object IslandOuterGlowHook : BaseHook() {
                         log(module) { "media focus state: owned=$hasOwnedRequest cached=${mediaFocusTarget != null} forced=${forcedTarget != null} effect=${extras?.getString(EFFECT_KEY)} focusColor=${extras?.getString("hyperisland_focus_out_effect_color")} dynamicColor=${extras?.getString("hyperisland_dynamic_glow_color")}" }
                     }
 
+                    // Bind before the native start: with several islands the shared "recent" target
+                    // already belongs to whichever island changed last.
+                    val target = ownedTarget ?: mediaFocusTarget ?: forcedTarget
+                    if (target != null) {
+                        stateObj?.let { resolveGlowView(it, mode) }?.let { view ->
+                            synchronized(glowTargets) { glowTargets[view] = target }
+                        }
+                    }
+
                     val result = chain.proceed()
 
                     val glowView = resolveGlowView(stateObj ?: return@intercept result, mode)
-                    recentOwnedTarget?.takeIf { it.mode == mode }?.let { target ->
+                    target?.let {
                         if (glowView != null) synchronized(glowTargets) { glowTargets[glowView] = target }
                     }
                     if (usesDefaultGlow && glowView != null) {
@@ -513,6 +523,7 @@ object IslandOuterGlowHook : BaseHook() {
             }
 
             hookGlowCornerRadius(module, clazz)
+            hookGlowCentre(module, clazz)
             sharedHandoff?.let { hookSharedGlowHandoff(module, clazz, it) }
             val sharedAccess = sharedHandoff?.access
             val methods = startMethods + stopMethods + detachMethods
@@ -671,6 +682,39 @@ object IslandOuterGlowHook : BaseHook() {
         }
     }
 
+    /**
+     * The system places the glow with `centre - width / 2`, using the width of that moment, and
+     * resizes the glow view afterwards. Without a second position call the ring stays off centre.
+     */
+    private fun hookGlowCentre(module: XposedModule, clazz: Class<*>) {
+        clazz.declaredMethods.filter {
+            it.name.substringBefore('$') == "initGlowEffect" && it.parameterCount == 2
+        }.forEach { method ->
+            module.profiledHook("IslandOuterGlowHook", method).intercept { chain ->
+                val result = chain.proceed()
+                runCatching {
+                    for (getter in listOf("getMGlowEffectUpperView", "getMGlowEffectBottomView")) {
+                        val effect = invokeNoArg(chain.thisObject, getter) as? View ?: continue
+                        // Remove first: a second init on the same view must not correct twice.
+                        effect.removeOnLayoutChangeListener(keepGlowCentre)
+                        effect.addOnLayoutChangeListener(keepGlowCentre)
+                    }
+                }
+                result
+            }
+        }
+    }
+
+    private val keepGlowCentre = View.OnLayoutChangeListener { view, left, top, right, bottom,
+        oldLeft, oldTop, oldRight, oldBottom ->
+        safely(TAG) {
+            val dx = glowCentreShift(oldLeft, oldRight, left, right)
+            val dy = glowCentreShift(oldTop, oldBottom, top, bottom)
+            if (dx != 0f) view.translationX += dx
+            if (dy != 0f) view.translationY += dy
+        }
+    }
+
     private fun resolveGlowTranslation(module: XposedModule, clazz: Class<*>): GlowTranslationAccess? =
         runCatching {
             val content = clazz.classLoader!!.loadClass(
@@ -761,17 +805,11 @@ object IslandOuterGlowHook : BaseHook() {
 
     private fun applyOwnedGlowColor(glowView: Any?, mode: Int, module: XposedModule) {
         if (glowView == null) return
-        if (!shouldApplyOwnedGlowForMode(mode)) return
-        val boundTarget = synchronized(glowTargets) { glowTargets[glowView] }
-        val recentTarget = recentOwnedTarget?.takeIf { it.mode == mode }
-        val target = when {
-            recentTarget != null &&
-                    (boundTarget == null || recentTarget.createdAt >= boundTarget.createdAt) -> recentTarget
-            boundTarget?.mode == mode -> boundTarget
-            else -> return
-        }
-        if (mode == GLOW_MODE_AUTO || target.mode != mode) return
-        if (System.currentTimeMillis() - target.createdAt > RECENT_TTL_MS) return
+        if (mode == GLOW_MODE_AUTO) return
+        // The view's own target stays valid until its island changes; it may restart much later.
+        val target = synchronized(glowTargets) { glowTargets[glowView] }?.takeIf { it.mode == mode }
+            ?: recentOwnedTarget?.takeIf { shouldApplyOwnedGlowForMode(mode) }
+            ?: return
 
         val cfg = resolveGlowColorConfig(mode, target)
         val singleColorEnabled = ConfigManager.getBoolean("pref_outer_glow_single_color", false)
@@ -941,3 +979,7 @@ internal const val DEFAULT_GLOW_COLOR = 0xFF0096FF.toInt()
 /** One color needs a color: without a chosen one HyperOS would keep all of its own. The base color stands in. */
 internal fun outerGlowColor(chosen: Int?, singleColor: Boolean, baseColor: Int?): Int? =
     chosen ?: if (singleColor) baseColor ?: DEFAULT_GLOW_COLOR else null
+
+/** Translation that keeps the centre of a view still when its edges move from old to new. */
+internal fun glowCentreShift(oldStart: Int, oldEnd: Int, start: Int, end: Int): Float =
+    ((oldStart + oldEnd) - (start + end)) / 2f

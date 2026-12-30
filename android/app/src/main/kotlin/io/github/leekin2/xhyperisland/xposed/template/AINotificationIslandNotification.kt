@@ -15,6 +15,7 @@ import io.github.leekin2.xhyperisland.xposed.log
 import io.github.leekin2.xhyperisland.xposed.logError
 import io.github.leekin2.xhyperisland.xposed.logWarn
 import io.github.leekin2.xhyperisland.xposed.message.CodeFinder
+import io.github.leekin2.xhyperisland.xposed.message.IslandTime
 import io.github.leekin2.xhyperisland.xposed.renderer.RendererContext
 import io.github.leekin2.xhyperisland.xposed.renderer.resolveRenderer
 import io.github.leekin2.xhyperisland.xposed.template.core.contracts.IslandTemplate
@@ -53,10 +54,68 @@ object AINotificationIslandNotification : IslandTemplate {
         Thread(runnable, "xHyperIsland-AI").apply { isDaemon = true }
     }
 
+    private data class CachedSummary(
+        val titleHash: Int,
+        val subtitleHash: Int,
+        val summary: AiSummary,
+    )
+
+    private const val MAX_CACHED_SUMMARIES = 32
+    // Memory-only cache of the latest AI summary per notification key so 50-minute keep-until-read
+    // renewals reuse it without re-calling the external AI endpoint. Cleared when the notification
+    // is removed; never logged or persisted to disk.
+    private val summaryCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, CachedSummary>(32, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, CachedSummary>?,
+            ): Boolean = size > MAX_CACHED_SUMMARIES
+        },
+    )
+
+    internal fun rememberSummary(
+        notificationKey: String?,
+        title: String,
+        subtitle: String,
+        summary: AiSummary,
+    ) {
+        if (notificationKey.isNullOrEmpty()) return
+        summaryCache[notificationKey] = CachedSummary(title.hashCode(), subtitle.hashCode(), summary)
+    }
+
+    internal fun lookupCachedSummary(
+        notificationKey: String?,
+        title: String,
+        subtitle: String,
+    ): AiSummary? {
+        if (notificationKey.isNullOrEmpty()) return null
+        val entry = summaryCache[notificationKey] ?: return null
+        return if (entry.titleHash == title.hashCode() && entry.subtitleHash == subtitle.hashCode()) {
+            entry.summary
+        } else {
+            null
+        }
+    }
+
+    internal fun forgetSummary(notificationKey: String?) {
+        if (!notificationKey.isNullOrEmpty()) {
+            summaryCache.remove(notificationKey)
+        }
+    }
+
+    internal fun clearCachedSummaries() {
+        summaryCache.clear()
+    }
+
     override fun inject(context: Context, extras: Bundle, data: NotifData): TemplateDispatchResult {
         val aiConfig = loadAiConfig()
         val contentLength = data.title.length + data.subtitle.length
-        val shouldCallAi = aiConfig.enabled &&
+        val cachedRenewalSummary = if (data.isRenewal) {
+            lookupCachedSummary(data.notificationKey, data.title, data.subtitle)
+        } else {
+            null
+        }
+        val shouldCallAi = !data.isRenewal &&
+            aiConfig.enabled &&
             aiConfig.request.url.isNotEmpty() &&
             (aiConfig.triggerCharCount == 0 || contentLength >= aiConfig.triggerCharCount) &&
             // A one-time code never leaves the phone.
@@ -65,8 +124,8 @@ object AINotificationIslandNotification : IslandTemplate {
             !data.cardOnly &&
             CodeFinder.find(data.title, data.subtitle) == null
 
-        val fallbackLeft = data.title
-        val fallbackRight = data.code ?: data.subtitle.ifEmpty { data.title }
+        val fallbackLeft = cachedRenewalSummary?.left ?: data.title
+        val fallbackRight = cachedRenewalSummary?.right ?: (data.code ?: data.subtitle.ifEmpty { data.title })
 
         if (data.focusNotif == "off") {
             val initialResult = injectViaDispatcher(
@@ -84,6 +143,7 @@ object AINotificationIslandNotification : IslandTemplate {
                         safely(TAG) {
                             if (IslandDispatcher.postStamp(notifId) != stamp) return@safely
                             val summary = requestSummary(aiConfig.request, data) ?: return@safely
+                            rememberSummary(data.notificationKey, data.title, data.subtitle, summary)
                             if (IslandDispatcher.postStamp(notifId) != stamp) return@safely
                             if (summary.left == fallbackLeft && summary.right == fallbackRight) {
                                 return@safely
@@ -105,9 +165,11 @@ object AINotificationIslandNotification : IslandTemplate {
         }
 
         val aiText = if (shouldCallAi) {
-            fetchAiTextBlocking(aiConfig.request, data)
+            fetchAiTextBlocking(aiConfig.request, data)?.also {
+                rememberSummary(data.notificationKey, data.title, data.subtitle, it)
+            }
         } else {
-            null
+            cachedRenewalSummary
         }
         val leftText = aiText?.left ?: fallbackLeft
         val rightText = aiText?.right ?: fallbackRight
@@ -221,16 +283,33 @@ object AINotificationIslandNotification : IslandTemplate {
                 process(context, data, leftText, rightText),
             )
             renderedExtras.putString(IslandDispatchContract.EXTRA_SOURCE_KEY, data.notificationKey)
+            if (data.keepUntilRead) {
+                renderedExtras.putBoolean(IslandTime.EXTRA_KEEP_UNTIL_READ, true)
+            }
+            if (data.autoExpand) {
+                renderedExtras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND, true)
+            }
+            if (data.autoExpandMarqueePass) {
+                renderedExtras.putBoolean(IslandTime.EXTRA_AUTO_EXPAND_MARQUEE, true)
+            }
+            if (data.autoExpandCardSecs > 0) {
+                renderedExtras.putInt(IslandTime.EXTRA_AUTO_EXPAND_CARD_SECS, data.autoExpandCardSecs)
+            }
             val request = IslandRequest(
                 title = islandText.first,
                 content = islandText.second,
                 icon = displayIcon,
                 aodIcon = FocusCustomizationEngine.resolveAodIcon(context, data, round = false),
-                notifId = if (data.isLive) data.proxyNotifId else IslandDispatchContract.NOTIF_ID,
+                notifId = if (data.isLive || data.keepUntilRead) data.proxyNotifId else IslandDispatchContract.NOTIF_ID,
                 timeoutSecs = data.islandTimeout,
                 textStaySecs = data.textStaySecs,
-                firstFloat = data.firstFloat == "on",
-                enableFloat = data.enableFloatMode == "on",
+                keepUntilRead = data.keepUntilRead,
+                expandedTimeSecs = data.expandedTimeSecs,
+                autoExpand = data.autoExpand,
+                autoExpandMarqueePass = data.autoExpandMarqueePass,
+                autoExpandCardSecs = data.autoExpandCardSecs,
+                firstFloat = !data.isRenewal && data.firstFloat == "on",
+                enableFloat = !data.isRenewal && data.enableFloatMode == "on",
                 showNotification = false,
                 preserveStatusBarSmallIcon = data.statusBarIconMode == "on",
                 contentIntent = data.contentIntent,
@@ -256,10 +335,10 @@ object AINotificationIslandNotification : IslandTemplate {
                 renderer = data.renderer,
                 notificationExtras = renderedExtras,
                 notificationVisibility = Notification.VISIBILITY_SECRET,
-                notificationOnlyAlertOnce = data.isLive || alertOnce,
+                notificationOnlyAlertOnce = data.isLive || data.isRenewal || alertOnce,
                 notificationSilent = true,
-                cleanupAfterTimeout = !data.isLive || data.liveFinished,
-                takesFront = !data.isLive || data.liveFinished,
+                cleanupAfterTimeout = (!data.isLive || data.liveFinished) && !data.keepUntilRead,
+                takesFront = (!data.isLive || data.liveFinished) && !data.isRenewal,
             )
             val posted = IslandDispatcher.post(context, request)
             val proxyId = if (posted) IslandDispatcher.resolveNotificationId(request) else null
@@ -293,7 +372,7 @@ object AINotificationIslandNotification : IslandTemplate {
             leftTitle = leftText,
             rightTitle = rightText,
             focusTitle = data.title,
-            focusContent = data.subtitle.ifEmpty { data.title },
+            focusContent = data.cardContent?.takeIf { it.isNotBlank() } ?: data.subtitle.ifEmpty { data.title },
             islandIcon = islandIcon,
             focusIcon = focusIcon,
             circularProgress = if (data.progress in 0..100) safeProgress else null,
@@ -320,6 +399,8 @@ object AINotificationIslandNotification : IslandTemplate {
             aodCustomizationJson = data.aodCustomizationJson,
             islandEnabled = data.islandEnabled,
             dismissIsland = data.dismissIsland,
+            expandedTimeSecs = data.expandedTimeSecs,
+            multiLineCard = data.multiLineCard,
         )
         val applyResult = FocusCustomizationEngine.apply(context, data, baseVm)
         val vm = FocusCustomizationEngine.applyIsland(context, data, applyResult.vm)

@@ -115,6 +115,7 @@ internal object ReplyAction {
         user: UserHandle?,
         identity: ChatIdentity,
         postTime: Long,
+        recentLines: List<String> = emptyList(),
     ): Long = safelyOr(TAG, 0L) {
         val updated = store.upsert(
             key = key,
@@ -130,6 +131,7 @@ internal object ReplyAction {
             user = user,
             identity = identity,
             postTime = postTime,
+            recentLines = recentLines,
         )
         if (store.isOpen(key) && !fromSelf && !remoteInputRebuilt) {
             mainHandler.post {
@@ -137,7 +139,7 @@ internal object ReplyAction {
                     val box = activeBox
                     if (box != null && box.isShowing && box.currentChat() == updated.chat) {
                         rememberBoxChat(updated)
-                        box.updateContent(updated.toBoxContent())
+                        box.updateContent(updated.toBoxContent(box.context, currentQuickReplies(box.context)))
                     }
                 }
             }
@@ -325,7 +327,7 @@ internal object ReplyAction {
         if (existing != null && existing.isShowing) {
             store.setOpen(entry.chat)
             rememberBoxChat(entry)
-            existing.updateContent(entry.toBoxContent())
+            existing.updateContent(entry.toBoxContent(context, currentQuickReplies(context)))
             return
         }
 
@@ -336,14 +338,14 @@ internal object ReplyAction {
             val box = ReplyBox(
                 context = context,
                 useSystemWindowType = true,
-                initialContent = entry.toBoxContent(),
+                initialContent = entry.toBoxContent(context, currentQuickReplies(context)),
                 callbacks = object : ReplyBox.Callbacks {
                     // The box may have moved on to another chat than the one it was opened for.
                     private fun entryOf(chat: Long) = store.chat(chat) ?: entry.takeIf { it.chat == chat }
 
-                    override fun onSend(chat: Long, text: String): ReplySender.Result {
+                    override fun onSend(chat: Long, text: String, preserveDraft: Boolean): ReplySender.Result {
                         val current = entryOf(chat) ?: return recordMissing(chat, entry)
-                        return send(context, current, text)
+                        return send(context, current, text, clearDraft = !preserveDraft)
                     }
 
                     override fun onOpenChat(chat: Long) {
@@ -399,6 +401,7 @@ internal object ReplyAction {
         context: Context,
         entry: ReplyEntry<ResolvedReply, PendingIntent, Icon>,
         text: String,
+        clearDraft: Boolean = true,
     ): ReplySender.Result {
         var used = entry.replyAction
         val outcome = deliverReply(
@@ -411,7 +414,10 @@ internal object ReplyAction {
             },
         )
         val sent = outcome.result == ReplySender.Result.Sent
-        if (sent) store.clearDraft(entry.chat)
+        if (sent) {
+            GenericProgressHook.clearRecentMessages(entry.key)
+            if (clearDraft) store.clearDraft(entry.chat)
+        }
         val how = formatReplyDecision(outcome.note, used?.pendingIntent?.let(::targetOf))
         StatusLog.current.decision(entry.packageName, "REPLY", if (sent) "SENT" else "FAILED", how)
         log { "$TAG: sent=$sent $how" }
@@ -504,7 +510,20 @@ internal object ReplyAction {
         }.getOrDefault(false)
     }
 
-    private fun ReplyEntry<ResolvedReply, PendingIntent, Icon>.toBoxContent(): ReplyBox.Content =
+    private fun currentQuickReplies(context: Context): List<String> {
+        if (!ConfigManager.getBoolean(CorePrefKeys.PREF_ISLAND_REPLY, false)) return emptyList()
+        if (!ConfigManager.getBoolean(CorePrefKeys.PREF_ISLAND_QUICK_REPLIES, false)) return emptyList()
+        return if (ConfigManager.contains(CorePrefKeys.PREF_ISLAND_QUICK_REPLIES_ITEMS)) {
+            QuickReplies.decode(ConfigManager.getString(CorePrefKeys.PREF_ISLAND_QUICK_REPLIES_ITEMS, ""))
+        } else {
+            QuickReplies.defaults(context.moduleContext())
+        }
+    }
+
+    private fun ReplyEntry<ResolvedReply, PendingIntent, Icon>.toBoxContent(
+        context: Context,
+        quickReplies: List<String>,
+    ): ReplyBox.Content =
         ReplyBox.Content(
             chat = chat,
             chatTitle = chatTitle,
@@ -514,5 +533,8 @@ internal object ReplyAction {
             replyHint = replyHint,
             avatar = avatar,
             draft = draft,
+            quickReplies = quickReplies,
+            recentLines = recentLines,
+            glassStyle = ReplyGlassStyle.resolveFromConfigManager(context),
         )
 }
